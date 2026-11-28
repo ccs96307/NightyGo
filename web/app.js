@@ -957,7 +957,7 @@ function bindPanelReordering(){
 function countNodes(node){return 1+(node.children||[]).reduce((a,c)=>a+countNodes(c),0)}
 function refreshHeader(){const p=root.props;$('#game-name').textContent=p.GN?.[0]||`${p.PB?.[0]||tr('blackPlayer')}${tr('versus')}${p.PW?.[0]||tr('whitePlayer')}`;$('#game-meta').textContent=`${boardSize()} × ${boardSize()} · ${dirty ? tr('unsaved') : (p.DT?.[0] || tr('localSgf'))}`}
 function refreshControls(){$('#turn-label').textContent=tr(toPlay===BLACK?'blackTurn':'whiteTurn');$('#turn-pill .stone-chip').className=`stone-chip ${toPlay===BLACK?'black':'white'}`;$('#black-captures').textContent=captures[BLACK];$('#white-captures').textContent=captures[WHITE];const {played,total}=variationMoveCounts(path);$('#move-count').textContent=played;$('#move-position').textContent=`${played} / ${total}`;$('#game-meta').setAttribute('title',dirty?tr('unsavedChanges'):'')}
-function refreshInfo(){const p=root.props;$('#info-black').textContent=p.PB?.[0]||'—';$('#info-white').textContent=p.PW?.[0]||'—';$('#info-event').textContent=p.EV?.[0]||'—';$('#info-result').textContent=p.RE?.[0]||'—';$('#info-komi').textContent=p.KM?.[0]||'—'}
+function refreshInfo(){const p=root.props;$('#info-black').textContent=p.PB?.[0]||'—';$('#info-white').textContent=p.PW?.[0]||'—';$('#info-event').textContent=p.EV?.[0]||'—';$('#info-result').textContent=p.RE?.[0]||'—';$('#info-komi').textContent=p.KM?.[0]||'—';$('#info-rules').textContent=p.RU?.[0]||'—'}
 function refreshLibrary(){const q=$('#library-search').value.toLocaleLowerCase();const found=library.filter(g=>(g.title+' '+g.event+' '+g.result+' '+(g.tags||[]).join(' ')).toLocaleLowerCase().includes(q));$('#library-list').innerHTML=found.length?found.map(g=>`<article class="library-card" data-lib="${g.id}"><b>${escapeHtml(g.title)}</b><span>${escapeHtml(g.event||tr('localSgf'))} · ${escapeHtml(g.result||'—')}</span><input class="library-tags" data-tags="${g.id}" value="${escapeHtml((g.tags||[]).join(', '))}" placeholder="${tr('tagsPlaceholder')}" aria-label="${tr('tagsAriaLabel')}" /></article>`).join(''):`<div class="library-empty">${tr('noGames')}</div>`;document.querySelectorAll('[data-lib]').forEach(el=>el.onclick=e=>{if(e.target.matches('.library-tags'))return;const g=library.find(v=>v.id===Number(el.dataset.lib));if(g)try{const games=parseSgf(g.sgf);loadSgfTree(games[0],games)}catch{toast(tr('badSgf'))}});document.querySelectorAll('.library-tags').forEach(input => input.onchange = () => {
     const id = Number(input.dataset.tags);
     const entry = library.find(game => game.id === id);
@@ -1483,7 +1483,10 @@ async function checkGpu(){gpuReason='checking';gpuState='unknown';refreshGpuLang
 function applyInterfaceTheme(theme){document.body.classList.toggle('light',theme==='light');document.body.classList.toggle('mimi',theme==='mimi')}
 function applyPrefs(){document.documentElement.style.setProperty('--font',`${prefs.font}px`);applyInterfaceTheme(prefs.theme);$('#theme').value=prefs.theme;$('#board-material').value=prefs.board;$('#stone-material').value=prefs.stones;const activeSize=root?boardSize():prefs.size;if(!Array.from($('#board-size').options).some(o=>Number(o.value)===activeSize))$('#board-size').add(new Option(activeSize,activeSize));$('#board-size').value=String(activeSize);$('#font-size').value=prefs.font;$('#font-value').value=`${prefs.font} px`;$('#placement-sound').value=prefs.sound;$('#motion').value=prefs.motion;drawBoard();drawStonePreviews()}
 function drawStonePreviews(){for(const [selector,color] of [['#stone-preview-black',BLACK],['#stone-preview-white',WHITE]]){const canvas=$(selector);if(!canvas)continue;const context=canvas.getContext('2d');context.clearRect(0,0,canvas.width,canvas.height);context.save();context.scale(canvas.width/96,canvas.height/72);paintStone(context,48,36,25,color);context.restore()}}
-const infoFields = {PB: 'edit-black', PW: 'edit-white', EV: 'edit-event', RE: 'edit-result', KM: 'edit-komi'};
+for (const [locale,label] of Object.entries({en:'Rules', 'zh-Hant':'規則', 'zh-Hans':'规则', ja:'ルール', ko:'규칙'})) {
+  I18N[locale].sgfRules = label;
+}
+const infoFields = {RU: 'edit-rules', PB: 'edit-black', PW: 'edit-white', EV: 'edit-event', RE: 'edit-result', KM: 'edit-komi'};
 
 function openGameInfo() {
   for (const [key, id] of Object.entries(infoFields)) {
@@ -1498,6 +1501,7 @@ function openGameInfo() {
 function applyGameInfo(event) {
   if (event.submitter?.value !== 'default') return;
   const handicap = Number($('#edit-handicap').value);
+  const oldRules = root.props.RU?.[0];
   if (!$('#edit-handicap').disabled && handicap !== Number(root.props.HA?.[0] || 0)) {
     if (handicap) {
       root.props.HA = [String(handicap)];
@@ -1514,6 +1518,11 @@ function applyGameInfo(event) {
     const value = document.getElementById(id).value.trim();
     if (value) root.props[key] = [value];
     else delete root.props[key];
+  }
+  if (root.props.RU?.[0] !== oldRules) {
+    rebuild();
+    reviewSession = null;
+    renderReviewResults();
   }
   dirty = true;
   if (refresh()) toast(tr('metadataSaved'));

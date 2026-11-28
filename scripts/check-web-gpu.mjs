@@ -26,6 +26,13 @@ async function checkInBrowser() {
     });
   }
   try {
+    let adapter;
+    for (let i = 0; i < 5 && !adapter; i++) {
+      adapter = await navigator.gpu?.requestAdapter({powerPreference:'high-performance'}) ||
+        await navigator.gpu?.requestAdapter({forceFallbackAdapter:true});
+      if (!adapter) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (!adapter) throw Error('SwiftShader adapter unavailable');
     const bytes = await (await fetch('/model.bin.gz')).arrayBuffer();
     const loaded = await request('load', {size:9, bytes});
     if (!loaded.gpu) throw Error('The WebGPU backend did not load');
@@ -80,9 +87,9 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(path.join(tmpdir(),'nightygo-webgpu-'));
 const browser = spawn(process.argv[3] || 'google-chrome', [
   '--headless=new','--disable-background-networking','--no-first-run','--enable-unsafe-webgpu',
-  '--enable-unsafe-swiftshader','--enable-features=Vulkan','--use-angle=swiftshader',
+  '--enable-unsafe-swiftshader','--remote-debugging-port=0','--enable-features=Vulkan','--use-vulkan=swiftshader','--use-angle=swiftshader',
   '--user-data-dir='+profile,'http://127.0.0.1:'+server.address().port,
-], {stdio:'ignore'});
+], {stdio:['ignore','ignore','inherit']});
 const exited = new Promise(resolve => browser.on('close', resolve));
 browser.on('error', finish.reject);
 browser.on('exit', code => finish.reject(Error('Chrome exited with '+code)));

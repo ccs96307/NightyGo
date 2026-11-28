@@ -65,6 +65,11 @@ class GoGame:
         """Return the current immutable board snapshot, indexed as [row][column]."""
         return self._board
 
+    @property
+    def previous_board(self) -> Board | None:
+        """Previous position in the current setup segment, for ko adjudication."""
+        return self._position_history[-2] if len(self._position_history) >= 2 else None
+
     def replay_position(self) -> ReplayPosition:
         """Return the move history rooted at the latest actual setup position."""
         move_count = len(self._position_history) - 1

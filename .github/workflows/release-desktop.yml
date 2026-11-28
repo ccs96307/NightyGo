@@ -47,6 +47,7 @@ jobs:
           --name NightyGo
           --add-data "nightygo/assets:nightygo/assets"
           --add-data "nightygo/qml:nightygo/qml"
+          --add-data "web/go-rules.js:nightygo/assets"
           main.py
 
       - name: Package application on Windows
@@ -56,6 +57,7 @@ jobs:
           --name NightyGo
           --add-data "nightygo/assets;nightygo/assets"
           --add-data "nightygo/qml;nightygo/qml"
+          --add-data "web/go-rules.js;nightygo/assets"
           main.py
 
       - name: Create Linux archive

@@ -24,6 +24,7 @@ class BoardWidget(QtWidgets.QWidget):
         self._analysis_points: tuple[tuple[int, int, int], ...] = ()
         self._ownership: tuple[float, ...] = ()
         self._ownership_size = 0
+        self._rule_markers = []
         self._markup_properties: dict[str, list[str]] = {
             key: [] for key in ("TR", "SQ", "CR", "MA", "LB", "AR", "LN")
         }
@@ -205,6 +206,10 @@ class BoardWidget(QtWidgets.QWidget):
         """Display KataGo ownership as a subtle heat map beneath stones."""
         self._ownership = tuple(values)
         self._ownership_size = board_size
+        self.update()
+
+    def set_rule_markers(self, markers: list[list]) -> None:
+        self._rule_markers = markers
         self.update()
 
     def set_markup(self, properties: dict[str, list[str]]) -> None:
@@ -439,6 +444,21 @@ class BoardWidget(QtWidgets.QWidget):
                 painter.setOpacity(self._preview_opacity)
                 painter.drawPixmap(target, preview, QtCore.QRectF(preview.rect()))
                 painter.restore()
+        if self._rule_markers:
+            painter.save()
+            font = painter.font()
+            font.setBold(True)
+            font.setPixelSize(max(9, round(step * 0.4)))
+            painter.setFont(font)
+            radius = step * 0.245
+            for point, symbol, ink, background in self._rule_markers:
+                x, y = point % self._game.size, point // self._game.size
+                rect = QtCore.QRectF(left + x*step - radius, top + y*step - radius, 2*radius, 2*radius)
+                painter.setPen(QtGui.QPen(QtGui.QColor(ink), 0.8))
+                painter.setBrush(QtGui.QColor(background))
+                painter.drawEllipse(rect)
+                painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, symbol)
+            painter.restore()
         self._draw_markup(painter, left, top, step)
         painter.restore()
         painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 36 if dark else 120), 1))

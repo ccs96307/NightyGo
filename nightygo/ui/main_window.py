@@ -23,6 +23,7 @@ from nightygo.model_center import (
     prepare_gtp_engine,
 )
 from nightygo.preview import stone_pixmap
+from nightygo.scoring import RuleEstimator, board_markers
 from nightygo.sgf_session import SgfGameSession
 from nightygo.ui.analysis_graph import AnalysisGraph
 from nightygo.ui.board_widget import BoardWidget
@@ -296,8 +297,24 @@ class MainWindow(QtWidgets.QMainWindow):
         controls.addWidget(pass_button)
         controls_widget = QtWidgets.QWidget(self)
         controls_widget.setObjectName("controlsSurface")
-        controls_widget.setLayout(controls)
-        controls.setContentsMargins(14, 8, 14, 8)
+        controls_column = QtWidgets.QVBoxLayout(controls_widget)
+        controls_column.setContentsMargins(14, 8, 14, 8)
+        controls_column.addLayout(controls)
+        estimate_row = QtWidgets.QHBoxLayout()
+        self._territory_toggle = QtWidgets.QCheckBox("Rule territory")
+        self._life_toggle = QtWidgets.QCheckBox("Life and death")
+        estimate_row.addWidget(self._territory_toggle)
+        estimate_row.addWidget(self._life_toggle)
+        estimate_row.addStretch(1)
+        controls_column.addLayout(estimate_row)
+        self._score_summary = QtWidgets.QLabel()
+        self._score_summary.setWordWrap(True)
+        controls_column.addWidget(self._score_summary)
+        self._estimator = None
+        self._score_key = None
+        self._score_result = None
+        self._territory_toggle.toggled.connect(self._refresh_estimate)
+        self._life_toggle.toggled.connect(self._refresh_estimate)
         controls.setSpacing(8)
         controls_widget.setMinimumHeight(72)
         controls_widget.setSizePolicy(
@@ -421,6 +438,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(title_bar, DockTitleBar):
                 title_bar.set_language(self._language)
         self._refresh_collection_selector()
+        self._refresh_estimate()
         self._game_tree.set_language(self._language)
         self._game_tree.set_theme(self._ui_theme)
         self._analysis_graph.set_language(self._language)
@@ -1487,6 +1505,37 @@ class MainWindow(QtWidgets.QMainWindow):
     def _current_analysis_position(self):
         return (self._controller.game, tuple(self._controller.root.values("KM")), tuple(self._controller.root.values("RU")))
 
+    def _refresh_estimate(self) -> None:
+        territory = self._territory_toggle.isChecked()
+        life = self._life_toggle.isChecked()
+        markers = []
+        lines = []
+        if territory or life:
+            key = (self.game, tuple(self._controller.root.values("KM")))
+            if key != self._score_key:
+                if self._estimator is None:
+                    self._estimator = RuleEstimator()
+                try:
+                    komi = float(key[1][0]) if key[1] else 6.5
+                except ValueError:
+                    komi = 6.5
+                self._score_result = self._estimator.estimate(self.game, komi)
+                self._score_key = key
+            result = self._score_result
+            markers = board_markers(result, territory, life)
+            if territory:
+                lines.append(self._t("Area estimate · Black {black:g} · White {white:g} (komi {komi:g}) · ■ enclosed · ○ influence",
+                                     black=result["black"], white=result["white"], komi=result["komi"]))
+            if life:
+                lines.append(self._t("Groups · × likely dead {dead} · ○ possible seki {seki} · ◇ ko {ko} · ? unsettled {uncertain}",
+                                     dead=result["deadGroupCount"], seki=result.get("sekiGroups", 0),
+                                     ko=int(result.get("koCount", 0)), uncertain=result.get("unsettledGroups", 0)))
+        self._score_summary.setText("\n".join(lines))
+        self._score_summary.setVisible(bool(lines))
+        self._board.set_rule_markers(markers)
+        if self._qml_workspace.rootObject() is not None:
+            self._qml_workspace.rootObject().setProperty("ruleMarkers", markers)
+
     def _refresh(self) -> None:
         if self._displayed_root is not self._controller.root:
             self._displayed_root = self._controller.root
@@ -1513,6 +1562,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._board.set_ownership((), 0)
         self._board.set_markup(self._controller.current_node.properties)
         self._board.set_game(self.game)
+        self._refresh_estimate()
         self._analysis_graph.set_current_move(max(0, len(self._controller.session.path) - 1))
         self._comment_editor.setPlainText(
             "\n".join(self._controller.current_node.values("C"))

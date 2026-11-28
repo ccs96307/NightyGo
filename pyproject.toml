@@ -16,3 +16,6 @@ nightygo = "nightygo.app:main"
 [tool.hatch.build.targets.wheel]
 packages = ["nightygo"]
 include = ["nightygo/qml/*.qml", "nightygo/assets/*"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"web/go-rules.js" = "nightygo/assets/go-rules.js"

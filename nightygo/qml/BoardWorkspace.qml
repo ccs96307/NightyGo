@@ -20,6 +20,8 @@ Rectangle {
     onStoneTextureChanged: board.requestPaint()
     property string stoneTexture: stoneMaterialName
     property string motion: motionLevel
+    property var ruleMarkers: []
+    onRuleMarkersChanged: board.requestPaint()
     property real skyPhase: 0
     property real materialStrength: 1.0
 
@@ -158,6 +160,19 @@ Rectangle {
                 ctx.fillStyle = stoneFill
                 ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
                 ctx.globalAlpha = 1
+            }
+            ctx.font = "bold " + Math.max(9, step * 0.4) + "px sans-serif"
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            for (const marker of root.ruleMarkers) {
+                const cx = margin + (marker[0] % root.boardSize) * step
+                const cy = margin + Math.floor(marker[0] / root.boardSize) * step
+                ctx.fillStyle = marker[3]
+                ctx.strokeStyle = marker[2]
+                ctx.lineWidth = 0.8
+                ctx.beginPath(); ctx.arc(cx, cy, step * 0.245, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+                ctx.fillStyle = marker[2]
+                ctx.fillText(marker[1], cx, cy)
             }
         }
         Connections {

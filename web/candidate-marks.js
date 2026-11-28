@@ -40,8 +40,11 @@ export function drawCandidateMark(ctx, x, y, step, dpr, candidate, rank, mark) {
     ctx.stroke();
   }
   if (!mark.tentative) {
-    const compact = step / dpr < 34;
-    const value = compact ? String(rank) : (candidate.winrate * 100).toFixed(1) + '%';
+    const cellWidth = step / dpr;
+    const compact = cellWidth < 27;
+    // KaTrain omits the percent sign on close intersections so that the decimal stays readable.
+    const rate = (candidate.winrate * 100).toFixed(1);
+    const value = compact ? String(rank) : cellWidth < 40 ? rate : rate + '%';
     ctx.font = '750 ' + Math.min(dpr * (compact ? 16 : 20), step * (compact ? .53 : .35)) + 'px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

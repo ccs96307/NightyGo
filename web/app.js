@@ -140,11 +140,11 @@ let variationPreview = null;
 let rootEvaluation = null;
 let evaluationFailureKey = null;
 const candidateTerms = {
-  'zh-Hant': ['{side}方勝率', '{side}方領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目。青色外圈是引擎首選，小圓點表示搜尋次數較少。', '首選', '候選手 · {side}方勝率', '主搜尋 {visits} 次'],
-  'zh-Hans': ['{side}方胜率', '{side}方领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目。青色外圈是引擎首选，小圆点表示搜索次数较少。', '首选', '候选手 · {side}方胜率', '主搜索 {visits} 次'],
-  en: ['{side} win rate', '{side} leads by {score}', 'Even', '{loss} pts lost', 'Candidate colors', 'Colors show expected points lost. A cyan ring marks the engine’s first choice. Small dots have fewer visits.', 'Top move', 'Candidates · {side} win rate', '{visits} main search visits'],
-  ja: ['{side}の勝率', '{side}が {score} 目リード', '互角', '{loss} 目損', '候補手の色', '色は予測される損目を示します。水色の輪はエンジンの第一候補、小さい丸は探索回数の少ない手です。', '第一候補', '候補手 · {side}の勝率', '主探索 {visits} 回'],
-  ko: ['{side} 승률', '{side} {score}집 우세', '호각', '{loss}집 손실', '후보 수 색상', '색은 예상 집 손실을 나타냅니다. 청록색 테두리는 엔진의 첫 추천 수이고, 작은 점은 탐색 횟수가 적은 수입니다.', '첫 추천 수', '후보 수 · {side} 승률', '주 탐색 {visits}회'],
+  'zh-Hant': ['{side}方勝率', '{side}方領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目，圈內數字是行棋方勝率（%）。青色外圈是首選，小圓點的搜尋次數較少。棋盤太窄時顯示候選排名。', '首選', '候選手 · {side}方勝率', '主搜尋 {visits} 次'],
+  'zh-Hans': ['{side}方胜率', '{side}方领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目，圈内数字是行棋方胜率（%）。青色外圈是首选，小圆点的搜索次数较少。棋盘太窄时显示候选排名。', '首选', '候选手 · {side}方胜率', '主搜索 {visits} 次'],
+  en: ['{side} win rate', '{side} leads by {score}', 'Even', '{loss} pts lost', 'Candidate colors', 'Colors show expected points lost. Numbers show the moving player’s win rate (%) or rank on narrow boards. The cyan ring marks the top choice. Small dots have fewer visits.', 'Top move', 'Candidates · {side} win rate', '{visits} main search visits'],
+  ja: ['{side}の勝率', '{side}が {score} 目リード', '互角', '{loss} 目損', '候補手の色', '色は予測損目、数字は手番側の勝率（%）です。狭い盤では順位を表示します。水色の輪は第一候補、小さい丸は探索回数の少ない手です。', '第一候補', '候補手 · {side}の勝率', '主探索 {visits} 回'],
+  ko: ['{side} 승률', '{side} {score}집 우세', '호각', '{loss}집 손실', '후보 수 색상', '색은 예상 집 손실을, 숫자는 둘 차례인 쪽의 승률(%)을 나타냅니다. 좁은 바둑판에서는 순위가 표시됩니다. 청록색 테두리는 첫 추천 수이고, 작은 점은 탐색 횟수가 적은 수입니다.', '첫 추천 수', '후보 수 · {side} 승률', '주 탐색 {visits}회'],
 };
 for (const [locale, [sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits]] of Object.entries(candidateTerms)) {
   Object.assign(I18N[locale], {sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits});

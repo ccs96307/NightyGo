@@ -2,7 +2,7 @@
 // Exercise real worker WebGPU inference across varying MCTS batch sizes.
 import {spawn} from 'node:child_process';
 import {createReadStream} from 'node:fs';
-import {mkdtemp, rm, stat} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, stat} from 'node:fs/promises';
 import http from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -51,7 +51,11 @@ async function checkInBrowser() {
       const delta = Math.max(...first[key].map((v,i) => Math.abs(v - repeat[key][i])));
       if (!(delta <= 1e-5)) throw Error('Repeating the same position changed '+key+' by '+delta);
     }
-    await fetch('/result', {method:'POST', body:'PASS real WebGPU: stable weights across MCTS batches and moves'});
+    await request('blankReadback', {});
+    let failure;
+    try { await request('analyze', start); } catch (error) { failure = error.message; }
+    if (!failure?.includes('empty neural-network output')) throw Error('Blank GPU readback produced a result');
+    await fetch('/result', {method:'POST', body:'PASS real WebGPU: stable search weights and explicit rejection of blank readbacks'});
   } catch (error) {
     await fetch('/result', {method:'POST', body:String(error)});
   } finally {
@@ -75,6 +79,20 @@ const server = http.createServer(async (req,res) => {
   } else if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html');
     res.end('<script>('+checkInBrowser.toString()+')()</script>');
+  } else if (req.url === '/engine-worker.js') {
+    // Inject an unwritten readback into the test worker after the real GPU checks.
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(await readFile(files.get(req.url), 'utf8') + `
+      const dispatch = self.onmessage;
+      self.onmessage = event => {
+        if (event.data.type !== 'blankReadback') return dispatch(event);
+        const original = GPUBuffer.prototype.getMappedRange;
+        GPUBuffer.prototype.getMappedRange = function(...args) {
+          return new ArrayBuffer(original.apply(this,args).byteLength);
+        };
+        self.postMessage({type:'blankReadback', requestId:event.data.requestId});
+      };
+    `);
   } else if (files.has(req.url)) {
     res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript' :
       req.url.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream');

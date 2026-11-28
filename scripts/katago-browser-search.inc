@@ -85,7 +85,8 @@ static int advancePuct(SNode* root, const Board& rootBoard, const BoardHistory& 
   const auto start = std::chrono::steady_clock::now();
   int done = 0;
   while(done < maxVisits) {
-    const int batch = std::min(KGE_MAX_BATCH, maxVisits - done);
+    // Return control between hardware-sized batches so a large model can stop promptly.
+    const int batch = std::min(rowsPerEval, maxVisits - done);
     std::vector<Board> boards;
     std::vector<BoardHistory> histories;
     std::vector<Player> players;

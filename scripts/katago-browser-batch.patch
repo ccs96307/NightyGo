@@ -1,0 +1,108 @@
+--- a/cpp/kataeval/kataeval.cpp
++++ b/cpp/kataeval/kataeval.cpp
+@@ -171,6 +171,29 @@
+ // policy, widening move consideration. Applies to instant eval + the AsyncBot search.
+ KATAEVAL_EXPORT void kgeSetPolicyOptimism(float v) { gPolicyOptimism = v > 0.0f ? v : 0.0f; }
+ 
++// A WebGPU command buffer keeps all intermediate activations until submission.
++// Cap rows by geometry and scratch size on convolutional nets. Transformer
++// attention and FFN shapes vary by block and available VRAM is not exposed:
++// submit those rows one at a time, preserving every independent MCTS leaf.
++static int gpuRowsPerEval(const ModelDesc& model, int n) {
++  if(model.hasAnyTransformerBlocks()) return 1;
++  const int64_t area = int64_t(n)*n, tiles = int64_t((n+1)/2)*((n+1)/2);
++  int64_t maxItems = area, scratchBytes = 0;
++  model.iterConvLayers([&](const ConvLayerDesc& conv) {
++    const int64_t channels = std::max(conv.inChannels, conv.outChannels);
++    const bool winograd = conv.convXSize == 3 && conv.convYSize == 3;
++    const int64_t span = winograd ? 16*tiles : area;
++    maxItems = std::max(maxItems, channels*span);
++    scratchBytes += sizeof(float)*(conv.inChannels + conv.outChannels)*(area + span);
++  });
++  // The linear kernels dispatch 64 invocations per workgroup.
++  const int64_t gridLimit = 65535LL*64 / maxItems;
++  const int64_t memoryLimit = (128LL<<20) / std::max<int64_t>(1,scratchBytes);
++  return static_cast<int>(std::max<int64_t>(1,std::min<int64_t>({KGE_MAX_BATCH,gridLimit,memoryLimit})));
++}
++static int rowsPerEval = KGE_MAX_BATCH;
++KATAEVAL_EXPORT int kgeInferenceBatchLimit() { return rowsPerEval; }
++
+ KATAEVAL_EXPORT int kgeLoad(const char* modelPath, int boardSize) {
+   try {
+     if(boardSize < 2 || boardSize > Board::MAX_LEN) throw std::runtime_error("Unsupported KataGo board size");
+@@ -192,12 +215,13 @@
+     // createComputeContext picks the backend (WebGPU, else Eigen CPU); match the
+     // input layout to it (Eigen only supports NHWC).
+     gUseNHWC = !kgeBackendIsGpu();
++    rowsPerEval = kgeBackendIsGpu() ? gpuRowsPerEval(desc, boardSize) : KGE_MAX_BATCH;
+ #ifndef KGE_THREADS
+     // Single-thread build: the direct handle is the backend (kgeEval / kgeEvalSeq).
+     gHandle = NeuralNet::createComputeHandle(
+-      gCtx, gModel, /*logger*/nullptr, /*maxBatch*/KGE_MAX_BATCH,
++      gCtx, gModel, /*logger*/nullptr, /*maxBatch*/rowsPerEval,
+       /*requireExactNNLen*/true, /*inputsUseNHWC*/gUseNHWC, /*gpuIdx*/-1, /*serverThread*/0);
+-    gInputs = NeuralNet::createInputBuffers(gModel, KGE_MAX_BATCH, gXLen, gYLen);
++    gInputs = NeuralNet::createInputBuffers(gModel, rowsPerEval, gXLen, gYLen);
+ #endif
+     // Threaded build: skip the direct handle — the lazily-created NNEvaluator is the
+     // SOLE backend for both analysis (kgeEvalSeqKata) and search (kgeSearchKata), so
+@@ -231,6 +255,25 @@
+   }
+ }
+ 
++// Dawn may return an unwritten readback after a validation or allocation
++// failure. A genuine 50/50 evaluation still has finite nonzero model outputs;
++// reject blank or nonfinite heads before they can enter the search tree.
++static void validateOutput(const NNOutput& output) {
++  const float heads[] = {output.whiteWinProb,output.whiteLossProb,output.whiteNoResultProb,
++                         output.whiteScoreMean,output.whiteLead};
++  bool written = false;
++  for(float v: heads) {
++    if(!std::isfinite(v)) throw std::runtime_error("KataGo returned a non-finite evaluation");
++    written |= v != 0.0f;
++  }
++  for(int i = 0; i <= gXLen*gYLen; i++) {
++    float v = output.policyProbs[i];
++    if(!std::isfinite(v)) throw std::runtime_error("KataGo returned a non-finite move policy");
++    written |= v != 0.0f;
++  }
++  if(!written) throw std::runtime_error("KataGo returned empty neural-network output. The GPU may be out of memory; reload a smaller model.");
++}
++
+ // Run the net on a prepared board + history and write outputs (raw logits).
+ static int evalBoardHist(const Board& board, const BoardHistory& hist, Player nextPla,
+                          float* policyOut, float* valueOut, float* ownerOut) {
+@@ -254,6 +297,7 @@
+   NNResultBuf* bufs[1] = { &buf };
+   std::vector<NNOutput*> outputs = { &output };
+   NeuralNet::getOutput(gHandle, gInputs, 1, bufs, outputs);
++  validateOutput(output);
+   const int hw = gXLen * gYLen;
+   std::memcpy(policyOut, output.policyProbs, (hw + 1) * sizeof(float));  // raw logits
+   writeWhiteValue(output, nextPla, hist.rules, valueOut);
+@@ -273,6 +317,17 @@
+                      const std::vector<Player>& plas,
+                      float* policyOut, float* valueOut) {
+   const int B = (int)boards.size();
++  if(B > rowsPerEval) {
++    const int policySize = gXLen*gYLen+1;
++    for(int start = 0; start < B; start += rowsPerEval) {
++      int end = std::min(start+rowsPerEval, B);
++      std::vector<const Board*> bp(boards.begin()+start, boards.begin()+end);
++      std::vector<const BoardHistory*> hp(hists.begin()+start, hists.begin()+end);
++      std::vector<Player> players(plas.begin()+start, plas.begin()+end);
++      evalBatch(bp, hp, players, policyOut+start*policySize, valueOut+start*5);
++    }
++    return 1;
++  }
+   const int spatialLen = NNModelVersion::getNumSpatialFeatures(gModelVersion) * gXLen * gYLen;
+   const int globalLen = NNModelVersion::getNumGlobalFeatures(gModelVersion);
+   std::vector<NNResultBuf> bufs(B);
+@@ -295,6 +350,7 @@
+   NeuralNet::getOutput(gHandle, gInputs, B, bufPtrs.data(), outPtrs);
+   const int hw = gXLen * gYLen;
+   for(int i = 0; i < B; i++) {
++    validateOutput(outs[i]);
+     std::memcpy(policyOut + (size_t)i * (hw + 1), outs[i].policyProbs, (hw + 1) * sizeof(float));
+     writeWhiteValue(outs[i], plas[i], hists[i]->rules, valueOut + i*5);
+   }

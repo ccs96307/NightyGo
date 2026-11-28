@@ -1,6 +1,6 @@
 /* KataGo WASM runs off the UI thread. Model bytes are sent by the page and never uploaded. */
 importScripts('assets/engine/kataeval.js');
-let moduleInstance, boardSize = 19;
+let moduleInstance, boardSize = 19, inferenceBatchLimit = 16;
 let lastStoppedAnalysis = 0;
 let latestRequestId = 0;
 function preparePosition(moves, toPlay, komi, rules = '', handicap = 0) {
@@ -27,7 +27,8 @@ async function load({bytes, size}, onProgress = () => {}) {
   moduleInstance.FS.writeFile('/nightygo-model.bin.gz', new Uint8Array(bytes));
   const ok = await moduleInstance.ccall('kgeLoad','number',['string','number'],['/nightygo-model.bin.gz',boardSize],{async:true});
   if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
-  return {version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
+  inferenceBatchLimit = moduleInstance._kgeInferenceBatchLimit();
+  return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
 }
 async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
   const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
@@ -94,7 +95,7 @@ async function deepen(move, budget, milliseconds, shouldStop, onSample) {
   const start = performance.now();
   let snapshot = await searchStep(move, 0);
   const target = snapshot.visits + Math.max(1, budget);
-  let batch = snapshot.visits ? 4 : 1;
+  let batch = snapshot.visits ? Math.min(4, inferenceBatchLimit) : 1;
   let lastPublished = -Infinity;
   do {
     if (shouldStop()) break;
@@ -109,7 +110,7 @@ async function deepen(move, budget, milliseconds, shouldStop, onSample) {
     }
     if (finished || snapshot.visits <= oldVisits) break;
     // Target a short interruptible GPU/CPU batch, at most one native NN batch.
-    batch = Math.max(1, Math.min(16, Math.round(60 * (snapshot.visits - oldVisits) / Math.max(1, now - before))));
+    batch = Math.max(1, Math.min(inferenceBatchLimit, Math.round(60 * (snapshot.visits - oldVisits) / Math.max(1, now - before))));
   } while (true);
   return snapshot;
 }

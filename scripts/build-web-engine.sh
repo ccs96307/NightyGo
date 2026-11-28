@@ -21,7 +21,7 @@ source_file=cpp/kataeval/kataeval.cpp
 mkdir -p "$patch_dir/cpp/kataeval"
 git -C "$SOURCE_DIR" show "$KATAGO_REF:$source_file" > "$patch_dir/$source_file"
 known_revision=0
-for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch" "$ROOT/scripts/katago-browser-search-values.patch"; do
+for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch" "$ROOT/scripts/katago-browser-search-values.patch" "$ROOT/scripts/katago-browser-batch.patch"; do
   if cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then known_revision=1; fi
   (cd "$patch_dir" && patch --batch --silent -p1 < "$patch")
 done
@@ -33,10 +33,11 @@ if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
   cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
 fi
 # Winograd kernels cache transformed weights for the entire model lifetime.
-weight_patch="$ROOT/scripts/katago-browser-weights.patch"
-if ! git -C "$SOURCE_DIR" apply --reverse --check "$weight_patch" 2>/dev/null; then
-  git -C "$SOURCE_DIR" apply "$weight_patch"
-fi
+for gpu_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch"; do
+  if ! git -C "$SOURCE_DIR" apply --reverse --check "$gpu_patch" 2>/dev/null; then
+    git -C "$SOURCE_DIR" apply "$gpu_patch"
+  fi
+done
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
 # Match the 2–25 board sizes accepted by the SGF editor.

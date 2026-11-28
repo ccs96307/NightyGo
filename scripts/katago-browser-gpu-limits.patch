@@ -1,0 +1,36 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -175,6 +175,7 @@
+ 
+ #ifdef KATAGO_HAVE_WEBGPU
+   wgpu::Device device;
++  wgpu::Limits deviceLimits{};
+   wgpu::Queue queue;
+   wgpu::ShaderModule kernels;     // primary module: f16 storage when useFP16, else f32
+   wgpu::ShaderModule kernelsF32;  // always-f32 module, for selective-fp32 heads (only built when useFP16)
+@@ -302,6 +303,7 @@
+   context->useFP16 = gotFP16;
+   // Subgroup-accelerated reductions (pooling); KATAGO_WEBGPU_NO_SUBGROUPS=1 disables (A/B).
+   context->useSubgroups = gotSubgroups && (std::getenv("KATAGO_WEBGPU_NO_SUBGROUPS") == nullptr);
++  context->device.GetLimits(&context->deviceLimits);
+   context->queue = context->device.GetQueue();
+ 
+   auto compile = [&](const std::string& code) {
+@@ -556,6 +558,8 @@
+   forceF32 = forceF32 || tlForceF32;
+   bool asF16 = ctx->useFP16 && !forceF32;
+   uint64_t bytes = wgPaddedBytes(ctx, count, forceF32);
++  if(bytes > ctx->deviceLimits.maxStorageBufferBindingSize)
++    throw StringError("WebGPU storage buffer exceeds the adapter binding limit");
+   wgpu::BufferUsage usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+   if(copySrc) usage |= wgpu::BufferUsage::CopySrc;
+   wgpu::Buffer buf;
+@@ -702,6 +706,8 @@
+ 
+   void dispatch(const char* entryPoint, const std::vector<wgpu::Buffer>& binds,
+                 uint32_t wgX, uint32_t wgY = 1, uint32_t wgZ = 1) {
++    if(std::max({wgX,wgY,wgZ}) > ctx->deviceLimits.maxComputeWorkgroupsPerDimension)
++      throw StringError(string("WebGPU dispatch exceeds the adapter workgroup limit: ") + entryPoint);
+     wgpu::ComputePipeline pipeline = ctx->getPipeline(entryPoint, tlForceF32);
+     std::vector<wgpu::BindGroupEntry> entries(binds.size());
+     for(size_t i = 0; i < binds.size(); i++) {

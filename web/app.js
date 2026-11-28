@@ -1,4 +1,4 @@
-import {candidateMark, drawCandidateMark, POINT_LOSS_BANDS, TOP_MOVE_RING} from './candidate-marks.js';
+import {candidateMark, drawCandidateMark, formatPointLoss, POINT_LOSS_BANDS, TOP_MOVE_RING} from './candidate-marks.js';
 import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
@@ -548,7 +548,7 @@ function renderCandidates() {
     const values = [String(index+1), candidateName(candidate.loc),
       candidate.visits ? tr('candidateVisits', {visits:candidate.visits}) : '—',
       candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%',
-      mark.loss === null ? '—' : tr('pointsLost', {loss:mark.loss.toFixed(1)})];
+      mark.loss === null ? '—' : tr('pointsLost', {loss:formatPointLoss(mark.loss)})];
     row.setAttribute('aria-label', [...(mark.best ? [tr('bestMove')] : []), ...values].join(' · '));
     values.forEach((value, field) => {
       if (row.children[field].textContent !== value) row.children[field].textContent = value;

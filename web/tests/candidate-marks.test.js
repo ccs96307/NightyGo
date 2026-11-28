@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {candidateMark} from '../candidate-marks.js';
+import {candidateMark, formatPointLoss} from '../candidate-marks.js';
 
 test('marker hue follows mover-relative point loss, including exact KaTrain band boundaries', () => {
   for (const [loss, hex] of [[-4,'#1e9600'],[0.49,'#1e9600'],[0.5,'#abe62e'],[1.5,'#f2f200'],[3,'#e6661a'],[6,'#cc0000'],[12,'#72216b']]) {
@@ -19,4 +19,11 @@ test('engine recommendation and existing variations stay legible at low visits',
   assert.equal(candidateMark(3,candidate,5).tentative,true);
   assert.equal(candidateMark(3,candidate,5,true).tentative,false);
   assert.equal(candidateMark(3,{...candidate,visits:25},5).tentative,false);
+});
+
+test('displayed loss respects the same boundary as the painted band', () => {
+  assert.equal(formatPointLoss(.49), '<0.5');
+  assert.equal(formatPointLoss(.5), '0.5');
+  assert.equal(formatPointLoss(11.99), '<12.0');
+  assert.equal(formatPointLoss(1.09), '1.1');
 });

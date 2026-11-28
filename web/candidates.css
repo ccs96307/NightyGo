@@ -26,3 +26,16 @@ body .candidate-row[data-evaluated] .candidate-rank {
   width: .72rem; height: .72rem; border-radius: 50%; background: var(--mark-color);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 16%);
 }
+
+/* Keep every intersection visible, including the top row on a phone. */
+.board-readouts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+  margin: 0 auto .6rem; max-width: 100%;
+}
+.board-readouts:not(:has(> :not([hidden]))) { display: none; }
+.board-readouts .board-estimate, .board-readouts .analysis-board-callout {
+  position: static; max-width: 100%; padding: .35em .7em; box-shadow: none;
+}
+.board-readouts .board-estimate { flex: 1 1 12rem; font-size: .83rem; }
+.board-readouts .analysis-board-callout { margin-inline-start: auto; white-space: nowrap; }
+.board-readouts:has(~ #variation-controls:not([hidden])) #board-estimate { display: none; }

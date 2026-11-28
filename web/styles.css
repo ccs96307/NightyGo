@@ -80,4 +80,3 @@ body.light .markup-bar select,body.light .markup-bar input{background:#f0f1f3;co
 #variation-step { font-weight:700; font-variant-numeric:tabular-nums; }
 .variation-actions { display:flex; flex-wrap:wrap; gap:.35rem; }
 .variation-actions button { min-height:44px; min-width:44px; }
-.board-wrap:has(+ #variation-controls:not([hidden])) #board-estimate { display:none; }

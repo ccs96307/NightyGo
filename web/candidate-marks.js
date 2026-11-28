@@ -19,6 +19,13 @@ export function candidateMark(rootLead, candidate, bestLoc, existingChild = fals
   return {loss, band, best, tentative};
 }
 
+export function formatPointLoss(loss) {
+  // Keep a loss just below a band boundary consistent with the marker color.
+  const rounded = loss.toFixed(1);
+  const reachesNextBand = POINT_LOSS_BANDS.some(band => band.minimum === Number(rounded) && loss < band.minimum);
+  return (reachesNextBand ? '<' : '') + rounded;
+}
+
 export function drawCandidateMark(ctx, x, y, step, dpr, candidate, rank, mark) {
   if (!mark.band) return;
   const radius = step * (mark.tentative ? .32 : .46);

@@ -139,8 +139,8 @@ const {putModelChunked, getModel, listModels} = createModelStorage(tr);
 let variationPreview = null;
 let rootEvaluation = null;
 const candidateTerms = {
-  'zh-Hant': ['{side}勝率', '{side}領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目。青色外圈是引擎首選，小圓點表示搜尋次數較少。', '首選', '候選手 · {side}勝率', '主搜尋 {visits} 次'],
-  'zh-Hans': ['{side}胜率', '{side}领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目。青色外圈是引擎首选，小圆点表示搜索次数较少。', '首选', '候选手 · {side}胜率', '主搜索 {visits} 次'],
+  'zh-Hant': ['{side}方勝率', '{side}方領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目。青色外圈是引擎首選，小圓點表示搜尋次數較少。', '首選', '候選手 · {side}方勝率', '主搜尋 {visits} 次'],
+  'zh-Hans': ['{side}方胜率', '{side}方领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目。青色外圈是引擎首选，小圆点表示搜索次数较少。', '首选', '候选手 · {side}方胜率', '主搜索 {visits} 次'],
   en: ['{side} win rate', '{side} leads by {score}', 'Even', '{loss} pts lost', 'Candidate colors', 'Colors show expected points lost. A cyan ring marks the engine’s first choice. Small dots have fewer visits.', 'Top move', 'Candidates · {side} win rate', '{visits} main search visits'],
   ja: ['{side}の勝率', '{side}が {score} 目リード', '互角', '{loss} 目損', '候補手の色', '色は予測される損目を示します。水色の輪はエンジンの第一候補、小さい丸は探索回数の少ない手です。', '第一候補', '候補手 · {side}の勝率', '主探索 {visits} 回'],
   ko: ['{side} 승률', '{side} {score}집 우세', '호각', '{loss}집 손실', '후보 수 색상', '색은 예상 집 손실을 나타냅니다. 청록색 테두리는 엔진의 첫 추천 수이고, 작은 점은 탐색 횟수가 적은 수입니다.', '첫 추천 수', '후보 수 · {side} 승률', '주 탐색 {visits}회'],
@@ -540,11 +540,11 @@ async function analyzePositionPass(runId){
   if(!analysisActive||runId!==analysisRunId||current!==target||board!==targetBoard||toPlay!==targetPlayer||gameKomi()!==targetKomi)return;
   const top=legalCandidates(initial.candidates),config=storedAiConfig()||DEFAULT_AI_CONFIG;
   analyzedNode=target;analyzedBoard=targetBoard;analyzedKomi=targetKomi;analysisOutputType='position';ownershipMap=initial.ownership;showAiOwnership=ownershipEnabled && Boolean(ownershipMap?.length);updateOverlayToggles();
-  rootEvaluation = {winrate:initial.value[targetPlayer === WHITE ? 0 : 1], scoreLead:initial.value[4] * (targetPlayer === WHITE ? 1 : -1), bestLoc:null, visits:0};
+  rootEvaluation = {winrate:initial.winrate, scoreLead:initial.value[4] * (targetPlayer === WHITE ? 1 : -1), bestLoc:null, visits:0};
   candidateAnalysis=top.map(candidate=>emptyCandidate(candidate.loc));selectedCandidateLoc=null;drawBoard();$('#ai-empty').hidden=true;$('#analysis-results').hidden=false;
   updateCandidateVisitSummary();renderPositionMetrics();renderCandidates();
   if(!top.length)return;
-  const result=await engineRequest('analyzeCandidates',{moves,toPlay:targetPlayer,komi:targetKomi,candidateLocs:top.map(candidate=>candidate.loc),visits:config.searchVisits,maxSearchTimeMs:config.maxSearchTimeMs,continuous:true}, data => {
+  const result=await engineRequest('analyzeCandidates',{moves,toPlay:targetPlayer,komi:targetKomi,candidateLocs:top.map(candidate=>candidate.loc),visits:config.searchVisits,maxSearchTimeMs:config.maxSearchTimeMs,continuous:true,includeRootUpdates:true}, data => {
     if (analysisActive && runId === analysisRunId) updateCandidateSearch(data);
   });
   if(runId===analysisRunId&&current===target&&board===targetBoard&&toPlay===targetPlayer&&gameKomi()===targetKomi){candidateAnalysis=result.candidates;candidateAnalysisRounds=result.rounds;updateCandidateVisitSummary();renderCandidates();drawBoard()}
@@ -627,9 +627,8 @@ function reviewGame() {
       for (const frame of reviewFrames(line)) {
         if (!stillCurrent()) return;
         setAiProgress('reviewProgress', {current:frame.move, total});
-        const {value} = await engineRequest('analyze', {moves:frame.moves, toPlay:frame.toPlay, komi});
+        const {whiteWinrate:wr} = await engineRequest('analyze', {moves:frame.moves, toPlay:frame.toPlay, komi});
         if (!stillCurrent()) return;
-        const wr = value[0]; // The browser engine reports White's probability.
         if (frame.visible) {
           if (session.points.at(-1)?.move === frame.move) session.points.pop();
           session.points.push({index:frame.index, move:frame.move, wr, swing:previousWin === null ? 0 : Math.abs(previousWin-wr)});

@@ -26,7 +26,53 @@ function emptyRegions(board, groupAt, groups) {
   return regions;
 }
 
-export function estimateRulePosition(board, komi = 6.5) {
+// A simple ko has an exact one-stone reversal. Comparing the preceding board
+// distinguishes an immediate ko from a similar setup shape or a ko after a pass.
+function immediateKo(board, previous, groups, groupAt, toPlay) {
+  if (!previous || previous === board) return null;
+  const n = board.length;
+  let captured = -1, placed = -1;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (board[y][x] === previous[y][x]) continue;
+    if (captured < 0 && previous[y][x] === toPlay && !board[y][x]) captured = y*n+x;
+    else if (placed < 0 && !previous[y][x] && board[y][x] === 3-toPlay) placed = y*n+x;
+    else return null;
+  }
+  if (captured < 0 || placed < 0) return null;
+  const capturedNeighbors = neighbors(captured % n, Math.floor(captured / n), n);
+  if (capturedNeighbors.some(([x,y]) => board[y][x] !== 3-toPlay)) return null;
+  const capturable = new Set(capturedNeighbors.map(([x,y]) => groupAt[y][x])
+    .filter(id => groups[id].liberties.size === 1));
+  const group = groups[groupAt[Math.floor(placed / n)][placed % n]];
+  return group.stones.length === 1 && capturable.size === 1 && capturable.has(group.id)
+    ? {point:captured, group:group.id} : null;
+}
+
+function classifyFights(board, previous, toPlay, groups, groupAt, alive, regions) {
+  const n = board.length;
+  const ko = immediateKo(board, previous, groups, groupAt, toPlay);
+  const marks = new Map(), seki = new Set();
+  if (ko) marks.set(ko.point, 'ko');
+  const tight = groups.filter(g => !alive.has(g.id) && g.id !== ko?.group && g.liberties.size === 2);
+  const privateEyes = new Map();
+  for (const region of regions) {
+    if (region.points.length !== 1 || region.border.size !== 1) continue;
+    const [x,y] = region.points[0];
+    privateEyes.set(y*n+x, [...region.border][0]);
+  }
+  // Two shared liberties, or a shared liberty and one private eye per chain,
+  // are common mutual-life shapes. Other fights are left for the players.
+  for (const b of tight.filter(g => g.color === BLACK)) for (const w of tight.filter(g => g.color === WHITE)) {
+    const shared = [...b.liberties].filter(p => w.liberties.has(p));
+    if (!shared.length || shared.some(p => marks.get(p) === 'ko')) continue;
+    if (shared.length === 1 && ![b,w].every(g => [...g.liberties].some(p => privateEyes.get(p) === g.id))) continue;
+    seki.add(b.id); seki.add(w.id);
+    for (const p of shared) marks.set(p,'seki');
+  }
+  return {ko, seki, marks};
+}
+
+export function estimateRulePosition(board, komi = 6.5, previous = null, toPlay = BLACK) {
   const n = board.length, groups = [], groupAt = Array.from({length: n}, () => Array(n).fill(-1));
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     if (!board[y][x] || groupAt[y][x] >= 0) continue;
@@ -65,15 +111,26 @@ export function estimateRulePosition(board, komi = 6.5) {
     for (const groupId of activeGroups) alive.add(groupId);
   }
 
+  const {ko, seki, marks} = classifyFights(board, previous, toPlay, groups, groupAt, alive, regions);
   const deadStones = Array(n * n).fill(false), deadGroups = [];
   for (const group of groups) {
-    if (alive.has(group.id) || !group.liberties.size || group.liberties.size > 2) continue;
+    if (alive.has(group.id) || seki.has(group.id) || group.id === ko?.group || !group.liberties.size || group.liberties.size > 2) continue;
     const opponent = 3 - group.color;
     const enclosedLiberties = [...group.liberties].every(point => {
       const x = point % n, y = Math.floor(point / n), adjacent = neighbors(x, y, n).map(([nx, ny]) => groupAt[ny][nx]).filter(id => id >= 0);
       return adjacent.some(id => groups[id].color === opponent && alive.has(id)) && !adjacent.some(id => groups[id].color === group.color && alive.has(id));
     });
     if (enclosedLiberties) { deadGroups.push(group); for (const [x, y] of group.stones) deadStones[y * n + x] = true; }
+  }
+
+  let unsettled = 0;
+  for (const g of groups) {
+    if (alive.has(g.id) || seki.has(g.id) || g.id === ko?.group || deadGroups.includes(g) || g.liberties.size > 2) continue;
+    const contested = [...g.liberties].filter(point => neighbors(point % n, Math.floor(point / n), n)
+      .some(([x,y]) => board[y][x] === 3-g.color));
+    if (!contested.length) continue;
+    unsettled++;
+    for (const p of contested) if (!marks.has(p)) marks.set(p, 'unsettled');
   }
 
   const ownership = Array(n * n).fill(0);
@@ -89,8 +146,13 @@ export function estimateRulePosition(board, komi = 6.5) {
   }
   const scoringRegions = deadGroups.length ? emptyRegions(scoringBoard, groupAt, groups) : regions;
   for (const region of scoringRegions) {
-    if (region.color === BLACK) { black += region.points.length; for (const [x, y] of region.points) ownership[y * n + x] = 1; }
-    else if (region.color === WHITE) { white += region.points.length; for (const [x, y] of region.points) ownership[y * n + x] = -1; }
+    if (!region.color) continue;
+    for (const [x,y] of region.points) {
+      const point = y*n+x;
+      if (marks.has(point)) continue;
+      ownership[point] = region.color === BLACK ? 1 : -1;
+      if (region.color === BLACK) black++; else white++;
+    }
   }
 
   // Fill in only open points with a clear, nearby influence advantage. These
@@ -105,7 +167,7 @@ export function estimateRulePosition(board, komi = 6.5) {
     const reach = Math.max(3, Math.floor(n / 3));
     for (let point = 0; point < n * n; point++) {
       const x = point % n, y = Math.floor(point / n);
-      if (scoringBoard[y][x] || ownership[point]) continue;
+      if (scoringBoard[y][x] || ownership[point] || marks.has(point)) continue;
       const b = distances[BLACK][point], w = distances[WHITE][point];
       if (Math.min(b, w) <= reach && Math.abs(b - w) >= 2) {
         const owner = b < w ? BLACK : WHITE; ownership[point] = owner === BLACK ? 2 : -2;
@@ -115,5 +177,5 @@ export function estimateRulePosition(board, komi = 6.5) {
   }
 
   const diff = Math.abs(black - white);
-  return {ownership, deadStones, deadGroupCount: deadGroups.length, black, white, komi, diff, winner: diff === 0 ? '0' : black > white ? 'B' : 'W'};
+  return {fightMarks:marks, sekiGroups:seki.size, koCount:Number(Boolean(ko)), unsettledGroups:unsettled, ownership, deadStones, deadGroupCount: deadGroups.length, black, white, komi, diff, winner: diff === 0 ? '0' : black > white ? 'B' : 'W'};
 }

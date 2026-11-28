@@ -30,3 +30,30 @@ test('removes a trapped dead group before counting its surrounding liberties', (
   assert.equal(ownership[4*9+5], 1);
   assert.equal(board[4][4], 2);
 });
+
+const diagram = (...rows) => rows.map(row => [...row].map(c => '.BW'.indexOf(c)));
+
+test('two chains sharing their last two liberties are possible seki with neutral liberties', () => {
+  const result = estimateRulePosition(diagram('B.W','BBW','B.W'), 0);
+  assert.equal(result.sekiGroups, 2);
+  assert.equal(result.deadGroupCount, 0);
+  assert.deepEqual([...result.fightMarks.values()], ['seki','seki']);
+  assert.deepEqual([result.ownership[1], result.ownership[7]], [0,0]);
+});
+
+test('marks a simple ko only after the actual single-stone capture', () => {
+  const before = diagram('..W..','.W.W.','.BWB.','..B..','.....');
+  const after = diagram('..W..','.WBW.','.B.B.','..B..','.....');
+  const r = estimateRulePosition(after, 0, before, 2);
+  assert.equal(r.fightMarks.get(12), 'ko');
+  assert.equal(r.ownership[12], 0);
+  assert.equal(estimateRulePosition(after, 0, after, 1).koCount, 0);
+  assert.equal(estimateRulePosition(after, 0).koCount, 0);
+});
+
+test('records contested short-liberty groups without declaring them dead', () => {
+  const r = estimateRulePosition(diagram('BW...','.W...','.....','.....','.....'));
+  assert.ok(r.unsettledGroups > 0);
+  assert.ok([...r.fightMarks.values()].includes('unsettled'));
+  assert.equal(r.deadGroupCount, 0);
+});

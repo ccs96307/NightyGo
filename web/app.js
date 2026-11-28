@@ -764,19 +764,59 @@ for (const [locale, message] of Object.entries({
 for (const [locale, label] of Object.entries({'zh-Hant':'和棋', 'zh-Hans':'和棋', en:'Draw', ja:'持碁', ko:'무승부'})) {
   I18N[locale].scoreDraw = label;
 }
-function scoreGame(){
-  if(showRuleEstimate){showRuleEstimate=false;ruleEstimate=null;ruleOwnershipMap=null;toast(tr('overlayHidden'))}
-  else{ruleEstimate=estimateRulePosition(board,Number(root.props.KM?.[0]??6.5));ruleOwnershipMap=ruleEstimate.ownership;deadStoneMap=ruleEstimate.deadStones;ruleEstimateBoard=board;ruleEstimateNode=current;ruleEstimateKomi=Number(root.props.KM?.[0]??6.5);showRuleEstimate=true;toast(tr('scoreEstimate',{black:ruleEstimate.black.toFixed(1),white:ruleEstimate.white.toFixed(1),result:ruleEstimate.winner==='0'?tr('scoreDraw'):tr(ruleEstimate.winner==='B'?'scoreBlack':'scoreWhite')+' '+ruleEstimate.diff.toFixed(1),dead:ruleEstimate.deadGroupCount}),6500)}
-  updateOverlayToggles();drawBoard();
+for (const [locale, labels] of Object.entries({
+  en:['◇ Possible seki · {count} groups','◎ Immediate ko · {count}','? Unsettled · {count} groups'],
+  'zh-Hant':['◇ 疑似雙活 · {count} 串','◎ 劫點 · {count} 處','? 死活未定 · {count} 串'],
+  'zh-Hans':['◇ 疑似双活 · {count} 串','◎ 劫点 · {count} 处','? 死活未定 · {count} 串'],
+  ja:['◇ セキの可能性 · {count} 群','◎ コウ · {count} 箇所','? 死活未定 · {count} 群'],
+  ko:['◇ 빅 가능성 · {count}그룹','◎ 패 · {count}곳','? 사활 미정 · {count}그룹'],
+})) {
+  const [sekiHint, koHint, unsettledHint] = labels;
+  Object.assign(I18N[locale], {sekiHint, koHint, unsettledHint});
 }
-function toggleDeadSuggestions(){if(!ruleEstimate||ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5)){ruleEstimate=estimateRulePosition(board,Number(root.props.KM?.[0]??6.5));ruleOwnershipMap=ruleEstimate.ownership;deadStoneMap=ruleEstimate.deadStones;ruleEstimateBoard=board;ruleEstimateNode=current;ruleEstimateKomi=Number(root.props.KM?.[0]??6.5)}showDeadSuggestions=!showDeadSuggestions;updateOverlayToggles();drawBoard();const message=!showDeadSuggestions?'deadSuggestionsHidden':ruleEstimate.deadGroupCount?'deadSuggestionSummary':'deadSuggestionNone';toast(tr(message,{count:ruleEstimate.deadGroupCount}))}
+function currentRuleEstimate() {
+  const komi = gameKomi();
+  if (!ruleEstimate || ruleEstimateBoard !== board || ruleEstimateNode !== current || ruleEstimateKomi !== komi) {
+    ruleEstimate = estimateRulePosition(board, komi, positionHistory.at(-2), toPlay);
+    ruleOwnershipMap = ruleEstimate.ownership;
+    deadStoneMap = ruleEstimate.deadStones;
+    ruleEstimateBoard = board;
+    ruleEstimateNode = current;
+    ruleEstimateKomi = komi;
+  }
+  return ruleEstimate;
+}
+function fightHints(r) {
+  return [['sekiHint', r.sekiGroups], ['koHint', r.koCount], ['unsettledHint', r.unsettledGroups]]
+    .filter(([,count]) => count).map(([key,count]) => tr(key,{count}));
+}
+function scoreGame() {
+  showRuleEstimate = !showRuleEstimate;
+  if (showRuleEstimate) {
+    const r = currentRuleEstimate();
+    const result = r.winner === '0' ? tr('scoreDraw') : tr(r.winner === 'B' ? 'scoreBlack' : 'scoreWhite')+' '+r.diff.toFixed(1);
+    const score = tr('scoreEstimate',{black:r.black.toFixed(1), white:r.white.toFixed(1), result, dead:r.deadGroupCount});
+    toast([score, ...fightHints(r)].join(' · '),6500);
+  } else toast(tr('overlayHidden'));
+  updateOverlayToggles();
+  drawBoard();
+}
+function toggleDeadSuggestions() {
+  showDeadSuggestions = !showDeadSuggestions;
+  if (showDeadSuggestions) {
+    const r = currentRuleEstimate();
+    toast([tr(r.deadGroupCount ? 'deadSuggestionSummary' : 'deadSuggestionNone',{count:r.deadGroupCount}), ...fightHints(r)].join(' · '));
+  } else toast(tr('deadSuggestionsHidden'));
+  updateOverlayToggles();
+  drawBoard();
+}
 function toggleAiOwnership(){if(!ownershipMap?.length)return;showAiOwnership=!showAiOwnership;ownershipEnabled=showAiOwnership;updateOverlayToggles();drawBoard()}
 function updateOverlayToggles(){
   const ruleButton=$('#score-game'),deadButton=$('#dead-stones-toggle'),aiButton=$('#ai-territory-toggle'),badge=$('#board-estimate');
   if(ruleButton){ruleButton.setAttribute('aria-pressed',String(showRuleEstimate));ruleButton.classList.toggle('active',showRuleEstimate)}
   if(deadButton){deadButton.setAttribute('aria-pressed',String(showDeadSuggestions));deadButton.classList.toggle('active',showDeadSuggestions)}
   if(aiButton){aiButton.disabled=!ownershipMap?.length;if(aiButton.disabled)showAiOwnership=false;aiButton.setAttribute('aria-pressed',String(showAiOwnership));aiButton.classList.toggle('active',showAiOwnership)}
-  if(badge){const lines=[];if(showRuleEstimate&&ruleEstimate)lines.push(tr('boardOverlayRule',{black:ruleEstimate.black.toFixed(1),white:ruleEstimate.white.toFixed(1)}));if(showRuleEstimate)lines.push(tr('approxTerritoryLegend'));if(showDeadSuggestions&&ruleEstimate?.deadGroupCount)lines.push(tr('deadStoneLegend',{count:ruleEstimate.deadGroupCount}));if(showAiOwnership&&ownershipMap?.length)lines.push(tr('boardOverlayAi'));badge.textContent=lines.join('  •  ');badge.hidden=!lines.length}
+  if(badge){const lines=[];if(showRuleEstimate&&ruleEstimate)lines.push(tr('boardOverlayRule',{black:ruleEstimate.black.toFixed(1),white:ruleEstimate.white.toFixed(1)}));if(showRuleEstimate)lines.push(tr('approxTerritoryLegend'));if(showDeadSuggestions&&ruleEstimate?.deadGroupCount)lines.push(tr('deadStoneLegend',{count:ruleEstimate.deadGroupCount}));if((showRuleEstimate||showDeadSuggestions)&&ruleEstimate)lines.push(...fightHints(ruleEstimate));if(showAiOwnership&&ownershipMap?.length)lines.push(tr('boardOverlayAi'));badge.textContent=lines.join('  •  ');badge.hidden=!lines.length}
 }
 
 function safeName(s){return s.toLowerCase().replace(/[^a-z0-9-_]+/g,'-').replace(/^-|-$/g)||'game'}
@@ -1093,6 +1133,21 @@ function drawBoard() {
   }
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     if (board[y]?.[x]) paintStone(ctx, pad + x * step, pad + y * step, step * .455, board[y][x]);
+  }
+  if ((showRuleEstimate || showDeadSuggestions) && ruleEstimate?.fightMarks.size) {
+    const symbols = {ko:'◎', seki:'◇', unsettled:'?'};
+    ctx.save();
+    ctx.font = 'bold '+Math.round(step*.48)+'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const [point, kind] of ruleEstimate.fightMarks) {
+      const cx = pad+(point%size)*step, cy = pad+Math.floor(point/size)*step;
+      ctx.fillStyle = '#202839';
+      ctx.beginPath(); ctx.arc(cx,cy,step*.31,0,2*Math.PI); ctx.fill();
+      ctx.fillStyle = kind === 'ko' ? '#ffc786' : kind === 'seki' ? '#9af0e7' : '#fff4ba';
+      ctx.fillText(symbols[kind],cx,cy);
+    }
+    ctx.restore();
   }
   if (showDeadSuggestions && deadStoneMap?.length === size * size) {
     ctx.save(); ctx.strokeStyle = prefs.theme === 'light' || prefs.theme === 'mimi' ? 'rgba(178,52,45,.9)' : 'rgba(255,120,119,.92)';

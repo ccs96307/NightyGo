@@ -58,6 +58,8 @@ _ROWS = (
     ("Stop review", "Stop review", "停止覆盤", "停止复盘", "検討を停止", "복기 중지"),
     ("Analyze position", "Analyze position", "分析局面", "分析局面", "局面を解析", "국면 분석"),
     ("Stop", "Stop", "停止", "停止", "停止", "중지"),
+    ("Variation {vertex} · step {step}/{total}", "Variation {vertex} · step {step}/{total}", "{vertex} 變化 · 第 {step}/{total} 手", "{vertex} 变化 · 第 {step}/{total} 手", "{vertex} の変化 · {step}/{total} 手", "{vertex} 변화 · {step}/{total}수"),
+    ("Close preview", "Close preview", "關閉預覽", "关闭预览", "プレビューを閉じる", "미리보기 닫기"),
     ("Play selected move", "Play selected move", "下此候選著", "下此候选着", "選択した手を打つ", "선택한 수 두기"),
     ("Rule territory", "Rule territory", "規則領地", "规则领地", "地の推定", "규칙 기반 집 추정"),
     ("Life and death", "Life and death", "死活判斷", "死活判断", "死活判定", "사활 판정"),

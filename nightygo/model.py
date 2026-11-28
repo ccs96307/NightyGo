@@ -1,5 +1,6 @@
 """Core Go rules and mutable game state, independent of the user interface."""
 
+from copy import copy
 from dataclasses import dataclass
 
 BLACK = 1
@@ -69,6 +70,16 @@ class GoGame:
     def previous_board(self) -> Board | None:
         """Previous position in the current setup segment, for ko adjudication."""
         return self._position_history[-2] if len(self._position_history) >= 2 else None
+
+    def fork(self) -> "GoGame":
+        """Copy mutable game history; immutable boards and moves can be shared."""
+        clone = copy(self)
+        clone.captures = self.captures.copy()
+        clone.moves = self.moves.copy()
+        clone._position_history = self._position_history.copy()
+        clone._undo_stack = self._undo_stack.copy()
+        clone._redo_stack = []
+        return clone
 
     def replay_position(self) -> ReplayPosition:
         """Return the move history rooted at the latest actual setup position."""

@@ -30,6 +30,7 @@ from nightygo.ui.board_widget import BoardWidget
 from nightygo.ui.dock_title_bar import DockTitleBar
 from nightygo.ui.game_tree_view import GameTreeView
 from nightygo.ui.theme import apply_application_theme
+from nightygo.variation import VariationPreview
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_summary = QtWidgets.QLabel("No analysis available")
         self._analysis_summary.setWordWrap(True)
         self._candidate_list = QtWidgets.QListWidget()
-        self._candidate_list.itemDoubleClicked.connect(self._play_selected_candidate)
+        self._candidate_list.itemClicked.connect(lambda item: self._preview_candidate(item.data(QtCore.Qt.ItemDataRole.UserRole)))
+        self._board.candidateClicked.connect(self._preview_candidate)
+        self._pv: VariationPreview | None = None
+        self._pv_vertex = ""
+        self._pv_panel = QtWidgets.QWidget()
+        pv_column = QtWidgets.QVBoxLayout(self._pv_panel)
+        pv_column.setContentsMargins(0, 0, 0, 0)
+        self._pv_status = QtWidgets.QLabel()
+        self._pv_status.setWordWrap(True)
+        pv_column.addWidget(self._pv_status)
+        pv_controls = QtWidgets.QHBoxLayout()
+        self._pv_previous = QtWidgets.QPushButton("Previous")
+        self._pv_next = QtWidgets.QPushButton("Next")
+        self._pv_previous.clicked.connect(lambda: self._step_preview(-1))
+        self._pv_next.clicked.connect(lambda: self._step_preview(1))
+        close_pv = QtWidgets.QPushButton("Close preview")
+        close_pv.clicked.connect(self._close_preview)
+        for button in (self._pv_previous, self._pv_next, close_pv):
+            pv_controls.addWidget(button)
+        pv_column.addLayout(pv_controls)
+        self._pv_panel.hide()
         self._analysis_data: dict[str, AnalysisMove] = {}
         self._last_root_metrics: tuple[float, float | None, int] | None = None
         self._review_drops: list[tuple[float, int]] = []
@@ -155,7 +176,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._review_timer.timeout.connect(self._stop_review_sample)
         self._show_ownership = QtWidgets.QCheckBox("Ownership overlay")
         self._show_ownership.toggled.connect(lambda shown: self._board.set_ownership(
-            self._latest_ownership if shown else (), self.game.size if shown else 0
+            self._latest_ownership if shown and not self._pv else (), self.game.size if shown else 0
         ))
         self._latest_ownership: tuple[float, ...] = ()
         self._analysis_graph = AnalysisGraph(self)
@@ -185,6 +206,7 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis_layout.addWidget(self._analysis_graph)
         analysis_layout.addWidget(self._show_ownership)
         analysis_layout.addWidget(self._candidate_list, 1)
+        analysis_layout.addWidget(self._pv_panel)
         analysis_layout.addLayout(analysis_buttons)
         analysis_layout.addWidget(configure_engine_button)
         analysis_layout.addWidget(play_candidate_button)
@@ -895,6 +917,66 @@ class MainWindow(QtWidgets.QMainWindow):
         player = "B" if self.game.to_play == BLACK else "W"
         self._engine.start_analysis(player, interval_ms=500)
 
+    def _preview_candidate(self, vertex: str) -> None:
+        candidate = self._analysis_data.get(vertex)
+        if not candidate or self._reviewing:
+            return
+        sequence = candidate.principal_variation or (vertex,)
+        if sequence[0].upper() != vertex.upper():
+            sequence = (vertex, *sequence)
+        preview = VariationPreview(self.game, sequence)
+        if not preview.moves:
+            return
+        self._pv, self._pv_vertex = preview, vertex
+        self._analysis_dock.show()
+        self._analysis_dock.raise_()
+        self._pv_panel.show()
+        self._board.previewing_variation = True
+        self._board.set_analysis_moves([], self.game.size)
+        self._board.set_markup({})
+        self._board.set_ownership((), 0)
+        self._score_summary.hide()
+        self._draw_preview()
+
+    def _step_preview(self, delta: int) -> None:
+        if self._pv:
+            self._pv.seek(self._pv.step + delta)
+            self._draw_preview()
+
+    def _draw_preview(self) -> None:
+        pv = self._pv
+        self._pv_status.setText(self._t("Variation {vertex} · step {step}/{total}", vertex=self._pv_vertex,
+                                        step=pv.step, total=len(pv.moves)) +
+                                (" · " + self._t("Pass") if pv.step and pv.moves[pv.step-1].point is None else ""))
+        self._pv_next.setEnabled(pv.step < len(pv.moves))
+        self._pv_previous.setEnabled(pv.step > 0)
+        self._board.set_game(pv.game)
+        self._board.set_rule_markers(pv.markers())
+        quick = self._qml_workspace.rootObject()
+        if quick is not None:
+            quick.setProperty("previewRows", [list(row) for row in pv.game.board])
+            quick.setProperty("ruleMarkers", pv.markers())
+
+    def _close_preview(self) -> None:
+        if self._pv is None:
+            return
+        self._pv = None
+        self._pv_vertex = ""
+        self._pv_panel.hide()
+        self._board.previewing_variation = False
+        self._board.set_game(self.game)
+        self._board.set_markup(self._controller.current_node.properties)
+        if self._show_ownership.isChecked():
+            self._board.set_ownership(self._latest_ownership, self.game.size)
+        quick = self._qml_workspace.rootObject()
+        if quick is not None:
+            quick.setProperty("previewRows", [])
+        self._refresh_estimate()
+        self._board.set_analysis_moves([
+            self._candidate_list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)
+            for i in range(min(8, self._candidate_list.count()))
+        ], self.game.size)
+
     def _analysis_updated(self, move: AnalysisMove) -> None:
         if self._analysis_restart_pending or not (self._reviewing or self._analysis_requested):
             return
@@ -906,6 +988,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 -candidate.visits,
             ),
         )
+        current_item = self._candidate_list.currentItem()
+        selected = self._pv_vertex or (current_item.data(QtCore.Qt.ItemDataRole.UserRole) if current_item else None)
         self._candidate_list.clear()
         for candidate in ordered[:10]:
             winrate = (
@@ -931,6 +1015,8 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             item.setData(QtCore.Qt.ItemDataRole.UserRole, candidate.vertex)
             self._candidate_list.addItem(item)
+            if candidate.vertex == selected:
+                self._candidate_list.setCurrentItem(item)
         if ordered:
             best = ordered[0]
             winrate = "—" if best.winrate is None else f"{best.winrate * 100:.1f}%"
@@ -938,6 +1024,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._analysis_summary.setText(
                 self._t("Top move {vertex} · {winrate} · {score} · {visits} visits", vertex=best.vertex, winrate=winrate, score=score, visits=f"{best.visits:,}")
             )
+        if self._pv or self._reviewing:
+            return
         self._board.set_analysis_moves(
             [candidate.vertex for candidate in ordered[:8]],
             self.game.size,
@@ -979,10 +1067,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._analysis_restart_pending or not (self._reviewing or self._analysis_requested):
             return
         self._latest_ownership = values
-        if self._show_ownership.isChecked():
+        if self._show_ownership.isChecked() and not self._pv:
             self._board.set_ownership(values, self.game.size)
 
     def _start_game_review(self) -> None:
+        self._close_preview()
+        self._board.set_analysis_moves([], self.game.size)
         self._analysis_dock.show()
         if not self._settings.value("engine_program", ""):
             self._review_requested = False
@@ -1069,9 +1159,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._engine.status == GtpEngine.ANALYZING:
             self._engine.stop_analysis()
         self._analysis_status.setText(self._t("Review stopped"))
+        self._analysis_data.clear()
+        self._candidate_list.clear()
 
     def _finish_game_review(self) -> None:
         self._reviewing = False
+        self._analysis_data.clear()
+        self._candidate_list.clear()
         self._review_timer.stop()
         self._review_stop_button.setEnabled(False)
         self._start_analysis_button.setEnabled(True)
@@ -1105,9 +1199,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _play_selected_candidate(self, *_args) -> None:
         item = self._candidate_list.currentItem()
-        if item is None:
+        if self._reviewing or (not self._pv_vertex and item is None):
             return
-        vertex = str(item.data(QtCore.Qt.ItemDataRole.UserRole))
+        vertex = self._pv_vertex or str(item.data(QtCore.Qt.ItemDataRole.UserRole))
         if vertex.casefold() == "pass":
             self._controller.pass_turn()
             return
@@ -1506,6 +1600,9 @@ class MainWindow(QtWidgets.QMainWindow):
         return (self._controller.game, tuple(self._controller.root.values("KM")), tuple(self._controller.root.values("RU")))
 
     def _refresh_estimate(self) -> None:
+        if self._pv:
+            self._draw_preview()
+            return
         territory = self._territory_toggle.isChecked()
         life = self._life_toggle.isChecked()
         markers = []
@@ -1537,6 +1634,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._qml_workspace.rootObject().setProperty("ruleMarkers", markers)
 
     def _refresh(self) -> None:
+        self._close_preview()
         if self._displayed_root is not self._controller.root:
             self._displayed_root = self._controller.root
             if self._reviewing or self._review_requested:

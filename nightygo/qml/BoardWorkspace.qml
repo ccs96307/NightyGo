@@ -11,7 +11,9 @@ Rectangle {
     readonly property bool lightTheme: uiTheme === "Warm light" || uiTheme === "Mimi Mode"
     property var controller: gameController
     property int boardSize: controller ? controller.boardSize : 19
-    property var rows: controller ? controller.boardRows : []
+    property var previewRows: []
+    property var rows: previewRows.length ? previewRows : controller ? controller.boardRows : []
+    onPreviewRowsChanged: board.requestPaint()
     property int hoverX: -1
     property int hoverY: -1
     property string boardTexture: boardMaterialName
@@ -124,7 +126,7 @@ Rectangle {
             for (let y = 0; y < root.boardSize; ++y) for (let x = 0; x < root.boardSize; ++x) {
                 const color = root.rows.length ? root.rows[y][x] : 0
                 const cx = margin + x * step, cy = margin + y * step, radius = step * 0.44
-                if (!color && x === root.hoverX && y === root.hoverY) {
+                if (!color && !root.previewRows.length && x === root.hoverX && y === root.hoverY) {
                     ctx.globalAlpha = 0.48
                     ctx.fillStyle = root.controller && root.controller.toPlay === 1 ? "#17191d" : "#faf9f4"
                 } else if (!color) continue
@@ -180,6 +182,7 @@ Rectangle {
             function onStateChanged() { board.requestPaint() }
         }
         MouseArea {
+            enabled: !root.previewRows.length
             anchors.fill: parent
             hoverEnabled: true
             function pointAt(mouse) {

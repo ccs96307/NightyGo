@@ -14,6 +14,7 @@ class BoardWidget(QtWidgets.QWidget):
     """Draw a Go board and emit clicked intersections."""
 
     point_clicked = QtCore.Signal(int, int)
+    candidateClicked = QtCore.Signal(str)
     markupRequested = QtCore.Signal(int, int, str)
 
     def __init__(self, parent=None) -> None:
@@ -25,6 +26,7 @@ class BoardWidget(QtWidgets.QWidget):
         self._ownership: tuple[float, ...] = ()
         self._ownership_size = 0
         self._rule_markers = []
+        self.previewing_variation = False
         self._markup_properties: dict[str, list[str]] = {
             key: [] for key in ("TR", "SQ", "CR", "MA", "LB", "AR", "LN")
         }
@@ -257,7 +259,7 @@ class BoardWidget(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
         point = self._point_at(event.position())
-        if point is not None and self._game.board[point[1]][point[0]] != EMPTY:
+        if self.previewing_variation or (point is not None and self._game.board[point[1]][point[0]] != EMPTY):
             point = None
         if point != self._hover_point:
             self._hover_point = point
@@ -283,6 +285,12 @@ class BoardWidget(QtWidgets.QWidget):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             point = self._point_at(event.position())
             if point is not None:
+                if self.previewing_variation:
+                    return
+                if not self._markup_mode and any((x, y) == point for x, y, _ in self._analysis_points):
+                    x, y = point
+                    self.candidateClicked.emit(f"{'ABCDEFGHJKLMNOPQRSTUVWXYZ'[x]}{self._game.size - y}")
+                    return
                 if self._markup_mode:
                     mode = self._markup_mode
                     if mode not in ("line", "arrow"):
@@ -434,7 +442,7 @@ class BoardWidget(QtWidgets.QWidget):
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             painter.drawEllipse(center, marker, marker)
 
-        if self._hover_point is not None:
+        if self._hover_point is not None and not self.previewing_variation:
             x, y = self._hover_point
             if self._game.board[y][x] == EMPTY:
                 center = QtCore.QPointF(left + x * step, top + y * step)

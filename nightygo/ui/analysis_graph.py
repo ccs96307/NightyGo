@@ -60,10 +60,12 @@ class AnalysisGraph(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         rect = self.rect().adjusted(30, 10, -10, -22)
-        dark = self._theme != "Warm light"
+        dark = self._theme not in ("Warm light", "Mimi Mode")
         panel = QtGui.QColor("#0f1722" if dark else "#f4f7fa")
         guide = QtGui.QColor("#2b3848" if dark else "#d7e0e9")
         label = QtGui.QColor("#98a8bc" if dark else "#68788b")
+        if self._theme == "Mimi Mode":
+            panel, guide, label = map(QtGui.QColor, ("#fff7ef", "#e5c2a9", "#785545"))
         painter.fillRect(self.rect(), panel)
         painter.setFont(QtGui.QFont(painter.font().family(), max(8, round(self._font_size * 0.58))))
         for value in (0.25, 0.5, 0.75):

@@ -116,10 +116,14 @@ class GameTreeView(QtWidgets.QGraphicsView):
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme
-        dark = theme != "Warm light"
+        dark = theme not in ("Warm light", "Mimi Mode")
         self._accent = QtGui.QColor("#69e2cf" if dark else "#087e76")
         self._connector = QtGui.QColor("#506178" if dark else "#aebac7")
         self.setBackgroundBrush(QtGui.QColor("#0e1621" if dark else "#f3f6f9"))
+        if theme == "Mimi Mode":
+            self._accent = QtGui.QColor("#b64c12")
+            self._connector = QtGui.QColor("#c69778")
+            self.setBackgroundBrush(QtGui.QColor("#fff7ef"))
         if self._root is not None:
             self.set_tree(self._root, self._current, self._board_size)
 

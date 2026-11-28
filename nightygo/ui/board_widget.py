@@ -294,8 +294,10 @@ class BoardWidget(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        dark = self._ui_theme != "Warm light"
+        dark = self._ui_theme not in ("Warm light", "Mimi Mode")
         outside_color = "#0b1018" if dark else "#e7edf2"
+        if self._ui_theme == "Mimi Mode":
+            outside_color = "#fff4e8"
         painter.fillRect(self.rect(), QtGui.QColor(outside_color))
         if self._game is None:
             painter.end()
@@ -317,6 +319,9 @@ class BoardWidget(QtWidgets.QWidget):
         bezel = QtGui.QLinearGradient(outer.topLeft(), outer.bottomRight())
         bezel.setColorAt(0, QtGui.QColor("#344252" if dark else "#d2dbe4"))
         bezel.setColorAt(1, QtGui.QColor("#1c2734" if dark else "#bac7d3"))
+        if self._ui_theme == "Mimi Mode":
+            bezel.setColorAt(0, QtGui.QColor("#ffe6cf"))
+            bezel.setColorAt(1, QtGui.QColor("#eab791"))
         painter.setBrush(bezel)
         painter.setPen(QtGui.QPen(QtGui.QColor("#425267" if dark else "#c4ced8"), 1))
         painter.drawRoundedRect(outer, 18, 18)

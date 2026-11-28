@@ -19,6 +19,11 @@ _PALETTES = {
         "selected": "#234a4a",
         "danger": "#ff917b",
     },
+    "Mimi Mode": {
+        "window": "#fff4e8", "surface": "#fffaf4", "raised": "#ffffff", "input": "#fffbf7",
+        "text": "#412a22", "muted": "#785545", "border": "#e5c2a9", "accent": "#aa400e",
+        "accent_text": "#ffffff", "hover": "#ffe8d8", "selected": "#ffd6b7", "danger": "#a02d35",
+    },
     "Warm light": {
         "window": "#eceff3",
         "surface": "#f8fafc",
@@ -74,6 +79,7 @@ def apply_application_theme(theme: str, font_size: int = 14) -> None:
     app.setPalette(palette)
 
     c = colors
+    accent_end = "#a94613" if theme == "Mimi Mode" else "#8eaaff"
     brand_size = max(10.0, font_size * 1.0)
     caption_size = max(8.0, font_size * 0.64)
     status_size = max(8.0, font_size * 0.86)
@@ -118,7 +124,7 @@ def apply_application_theme(theme: str, font_size: int = 14) -> None:
         QPushButton:hover, QToolButton:hover {{ background: {c['hover']}; border-color: {c['accent']}; }}
         QPushButton:pressed, QToolButton:pressed {{ background: {c['selected']}; }}
         QPushButton:disabled, QToolButton:disabled {{ color: {c['muted']}; background: {c['surface']}; border-color: {c['border']}; }}
-        QPushButton[variant="primary"] {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {c['accent']}, stop:1 #8eaaff); color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 750; }}
+        QPushButton[variant="primary"] {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {c['accent']}, stop:1 {accent_end}); color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 750; }}
         QPushButton[variant="primary"]:hover {{ background: {c['accent']}; border-color: {c['accent']}; }}
         QPushButton[variant="secondary"] {{ background: transparent; color: {c['accent']}; border-color: {c['accent']}; }}
         QToolButton[variant="quiet"] {{ background: transparent; border-color: transparent; }}

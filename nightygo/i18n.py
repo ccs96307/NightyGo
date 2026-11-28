@@ -82,6 +82,7 @@ _ROWS = (
     ("Browse…", "Browse…", "瀏覽…", "浏览…", "参照…", "찾아보기…"),
     ("OK", "OK", "確定", "确定", "決定", "확인"),
     ("Cancel", "Cancel", "取消", "取消", "キャンセル", "취소"),
+    ('Mimi Mode', 'Mimi Mode', 'Mimi 橘白', 'Mimi 橘白', 'Mimi モード', '미미 모드'),
     ("Dark", "Dark", "深色", "深色", "ダーク", "다크"),
     ("Warm light", "Warm light", "暖白", "暖白", "ウォームライト", "웜 라이트"),
     ("Black player", "Black player", "黑方棋手", "黑方棋手", "黒番棋士", "흑번 기사"),

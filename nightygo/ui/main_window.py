@@ -1154,7 +1154,7 @@ class MainWindow(QtWidgets.QMainWindow):
             motion_selector.addItem(self._t(label), level)
         motion_selector.setCurrentIndex(motion_selector.findData(self._motion_level))
         theme_selector = QtWidgets.QComboBox(dialog)
-        for theme in ("Dark", "Warm light", "High contrast"):
+        for theme in ("Dark", "Warm light", "Mimi Mode", "High contrast"):
             theme_selector.addItem(self._t(theme), theme)
         theme_selector.setCurrentIndex(theme_selector.findData(self._ui_theme))
 

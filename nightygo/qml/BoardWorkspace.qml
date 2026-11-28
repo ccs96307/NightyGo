@@ -2,11 +2,12 @@ import QtQuick
 
 Rectangle {
     id: root
-    color: uiTheme === "Warm light" ? "#e9eef3" : "#0b1018"
+    color: root.lightTheme ? "#e9eef3" : "#0b1018"
     gradient: Gradient {
-        GradientStop { position: 0.0; color: uiTheme === "Warm light" ? "#f4f7fa" : "#111c2a" }
-        GradientStop { position: 1.0; color: uiTheme === "Warm light" ? "#e6ebf1" : "#090e15" }
+        GradientStop { position: 0.0; color: uiTheme === "Mimi Mode" ? "#fff8f0" : root.lightTheme ? "#f4f7fa" : "#111c2a" }
+        GradientStop { position: 1.0; color: uiTheme === "Mimi Mode" ? "#ffebda" : root.lightTheme ? "#e6ebf1" : "#090e15" }
     }
+    readonly property bool lightTheme: uiTheme === "Warm light" || uiTheme === "Mimi Mode"
     property var controller: gameController
     property int boardSize: controller ? controller.boardSize : 19
     property var rows: controller ? controller.boardRows : []
@@ -34,8 +35,8 @@ Rectangle {
         height: width
         z: 1
         radius: 18
-        color: uiTheme === "Warm light" ? "#d3dce5" : "#202c3b"
-        border.color: uiTheme === "Warm light" ? "#bdc8d3" : "#34475e"
+        color: root.lightTheme ? "#d3dce5" : "#202c3b"
+        border.color: root.lightTheme ? "#bdc8d3" : "#34475e"
         border.width: 1
     }
     Rectangle {
@@ -45,7 +46,7 @@ Rectangle {
         height: width
         radius: 17
         color: "#000000"
-        opacity: uiTheme === "Warm light" ? 0.06 : 0.22
+        opacity: root.lightTheme ? 0.06 : 0.22
         z: 0
     }
     Canvas {
@@ -166,7 +167,7 @@ Rectangle {
             const labels = {en: "NIGHTYGO  /  PLAY", zh_TW: "NIGHTYGO  /  對局", zh_CN: "NIGHTYGO  /  对局", ja: "NIGHTYGO  /  対局", ko: "NIGHTYGO  /  대국"}
             return labels[uiLanguage] || labels.en
         }
-        color: uiTheme === "Warm light" ? "#292d34" : "#d7e3f4"
+        color: root.lightTheme ? "#292d34" : "#d7e3f4"
         font.pixelSize: uiFontSize + 2
         font.letterSpacing: 2.2
         font.weight: Font.DemiBold
@@ -178,7 +179,7 @@ Rectangle {
             const suffix = {en: " moves", zh_TW: " 手", zh_CN: " 手", ja: "手", ko: "수"}
             return controller.moveCount + (suffix[uiLanguage] || suffix.en)
         }
-        color: uiTheme === "Warm light" ? "#68717d" : "#91a1b7"
+        color: root.lightTheme ? "#68717d" : "#91a1b7"
         font.pixelSize: uiFontSize + 2
     }
 }

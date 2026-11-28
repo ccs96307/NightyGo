@@ -173,3 +173,38 @@ export function layoutGameTree(root, mainOnly = false) {
   place(root, 0, 0, 0, null);
   return {nodes, edges};
 }
+
+export function canPromotePath(path) {
+  return path.some((node, i) => i && path[i - 1].children[0] !== node);
+}
+
+// Each inverse restores only the affected child. New moves added later survive.
+export function editVariation(path, action) {
+  if (path.length < 2) return null;
+  const changes = [];
+  if (action === 'promote') {
+    for (let i = 1; i < path.length; i++) {
+      const children = path[i - 1].children;
+      const index = children.indexOf(path[i]);
+      if (index > 0) {
+        const [node] = children.splice(index, 1);
+        children.unshift(node);
+        changes.push(() => {
+          children.splice(children.indexOf(node), 1);
+          children.splice(index, 0, node);
+        });
+      }
+    }
+  } else if (action === 'remove') {
+    const children = path.at(-2).children;
+    const node = path.at(-1), index = children.indexOf(node);
+    if (index === -1) return null;
+    children.splice(index, 1);
+    changes.push(() => children.splice(index, 0, node));
+  }
+  if (!changes.length) return null;
+  return {
+    path: action === 'remove' ? path.slice(0, -1) : path,
+    undo() { for (const revert of changes.reverse()) revert(); return path; },
+  };
+}

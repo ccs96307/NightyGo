@@ -72,3 +72,25 @@ test('branch-local totals and tree labels count stones and passes, including a r
   const {nodes} = layoutGameTree(root);
   assert.deepEqual(nodes.map(item => item.move), [1,1,2,3,2]);
 });
+
+test('promote and delete restore original variations without discarding later children', async () => {
+  const {canPromotePath, editVariation} = await import('../sgf-core.js');
+  const [game] = parseSgf('(;SZ[9](;B[aa])(;B[ba](;W[cc])(;W[dc]C[keep])))');
+  const branch = game.children[1], target = branch.children[1];
+  const path = [game, branch, target], original = serializeSgf(game);
+  assert.ok(canPromotePath(path));
+  const promotion = editVariation(path, 'promote');
+  assert.equal(game.children[0], branch);
+  assert.equal(branch.children[0], target);
+  assert.equal(canPromotePath(path), false);
+  const removal = editVariation(path, 'remove');
+  assert.deepEqual(removal.path, [game, branch]);
+  assert.equal(branch.children.includes(target), false);
+  const later = parseSgf('(;W[ff])')[0];
+  branch.children.push(later);
+  assert.deepEqual(removal.undo(), path);
+  promotion.undo();
+  assert.equal(branch.children.pop(), later);
+  assert.equal(serializeSgf(game), original);
+  assert.equal(editVariation([game], 'remove'), null);
+});

@@ -761,3 +761,5 @@ body.light .candidate-winrate { color: #08745b; }
 body.mimi .candidate-winrate { color: #397855; }
 body.light .candidate-row:hover, body.light .candidate-row.selected { background: #eaf1fb; border-color: #8ea8ce; }
 body.mimi .candidate-row:hover, body.mimi .candidate-row.selected { background: #fff0e5; border-color: #dfaa82; }
+.tree-edit-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .35rem; }
+.tree-edit-actions button:disabled { opacity: .52; cursor: default; }

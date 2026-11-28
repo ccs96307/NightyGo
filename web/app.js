@@ -3,7 +3,7 @@ import {createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
 import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath} from "./sgf-position.js";
 import {makeRecovery, readRecovery} from './recovery.js';
-import {layoutGameTree, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
+import {canPromotePath, editVariation, layoutGameTree, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
 import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js";
 import {estimateRulePosition} from "./go-rules.js";
 const BLACK = 1, WHITE = 2;
@@ -854,7 +854,40 @@ function refreshLibrary(){const q=$('#library-search').value.toLocaleLowerCase()
   });
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+for (const [locale, labels] of Object.entries({
+  en:['Promote to main line','Delete from here','Undo tree edit','Delete this branch and its {count} nodes?'],
+  'zh-Hant':['升為主線','從此刪除','復原樹編輯','刪除此分支的 {count} 個節點？'],
+  'zh-Hans':['升为主线','从此删除','撤销树编辑','删除此分支的 {count} 个节点？'],
+  ja:['本筋にする','ここから削除','ツリー編集を戻す','この分岐の {count} ノードを削除しますか？'],
+  ko:['주 변화로 승격','여기부터 삭제','트리 편집 취소','이 분기의 노드 {count}개를 삭제할까요?'],
+})) {
+  const [promoteLine, removeLine, undoTreeEdit, confirmRemoveNodes] = labels;
+  Object.assign(I18N[locale], {promoteLine, removeLine, undoTreeEdit, confirmRemoveNodes});
+}
+const treeHistory = new WeakMap();
+function changeVariation(action) {
+  let history = treeHistory.get(root);
+  if (!history) { history = []; treeHistory.set(root, history); }
+  let nodes;
+  if (action === 'undo') {
+    if (!history.length) return;
+    nodes = history.pop().undo();
+  } else {
+    if (action === 'remove' && !confirm(tr('confirmRemoveNodes', {count:countNodes(current)}))) return;
+    const edit = editVariation(path, action);
+    if (!edit) return;
+    history.push(edit);
+    nodes = edit.path;
+  }
+  reviewLine = [];
+  renderReviewResults();
+  dirty = true;
+  selectPath(nodes);
+}
 function refreshTree() {
+  $('#promote-line').disabled = !canPromotePath(path);
+  $('#remove-line').disabled = path.length === 1;
+  $('#undo-tree-edit').disabled = !treeHistory.get(root)?.length;
   const svg = $('#game-tree');
   const viewport = $('#tree-scroll');
   const mainOnly = $('#main-line').classList.contains('active');
@@ -1398,6 +1431,9 @@ function bind(){
    if (event.key === 'Escape') closeVariation();
    else changeVariationStep(event.key === 'ArrowLeft' ? -1 : 1);
  }, true);
+ $('#promote-line').onclick = () => changeVariation('promote');
+ $('#remove-line').onclick = () => changeVariation('remove');
+ $('#undo-tree-edit').onclick = () => changeVariation('undo');
  $('#language').onchange=e=>{language=e.target.value;localStorage.removeItem(LANGUAGE_COOKIE);saveLanguageCookie(language);applyLanguage();refresh();refreshModels().catch(error=>console.warn('Could not refresh localized model list',error))};$('#settings-open').onclick=openSettings;
  $('#new-game').onclick=()=>setupNew(Number(prefs.size));$('#import-button').onclick=()=>$('#file-input').click();$('#file-input').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const games=parseSgfBytes(await f.arrayBuffer());if(games.length>1)showGameChooser(games);else loadSgfTree(games[0],games)}catch(err){console.error(err);toast(tr('badSgf'))}e.target.value=''};
  $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=()=>next(0);$('#previous').onclick=previous;$('#next').onclick=()=>next(0);$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=n.children[0];navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;$('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;

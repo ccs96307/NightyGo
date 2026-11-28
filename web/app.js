@@ -1,3 +1,4 @@
+import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
 import {sgfBoardSize, decodePoint, expandSetup, isSgfPass, replayPath} from "./sgf-position.js";
@@ -133,7 +134,61 @@ const skyStartedAt = performance.now() / 1000;
 const treePan = {x:0, y:0, width:320, height:240, root:null, dragging:false, moved:false, lastX:0, lastY:0};
 let modelProgressMode=null;
 const {putModelChunked, getModel, listModels} = createModelStorage(tr);
+let variationPreview = null;
+const variationStrings = {
+  'zh-Hant': ['AI 變化', '上一步', '下一步', '下這一手', '返回實戰'],
+  'zh-Hans': ['AI 变化', '上一步', '下一步', '下这一手', '返回实战'],
+  en: ['AI variation', 'Previous move', 'Next move', 'Play candidate', 'Back to game'],
+  ja: ['AIの変化図', '前の手', '次の手', '候補手を打つ', '実戦に戻る'],
+  ko: ['AI 변화도', '이전 수', '다음 수', '후보 수 두기', '대국으로 돌아가기'],
+};
+for (const [locale, [pvTitle, pvPrevious, pvNext, pvPlay, pvClose]] of Object.entries(variationStrings)) {
+  Object.assign(I18N[locale], {pvTitle, pvPrevious, pvNext, pvPlay, pvClose});
+}
+
+function openVariation(candidate) {
+  const first = candidate.loc === boardSize() ** 2 ? -1 : candidate.loc;
+  const line = candidate.pv?.[0] === first ? candidate.pv : [first];
+  const frames = variationFrames(board, toPlay, line, applyMove, positionHistory.at(-2));
+  if (frames.length < 2) return;
+  variationPreview = {frames, step: 1, candidate};
+  selectedCandidateLoc = candidate.loc;
+  pointer = touchPreviewAnchor = null;
+  renderCandidates();
+  drawBoard();
+}
+
+function changeVariationStep(delta) {
+  if (!variationPreview) return;
+  const preview = variationPreview;
+  preview.step = Math.max(0, Math.min(preview.frames.length - 1, preview.step + delta));
+  refreshVariationControls();
+  drawBoard();
+}
+
+function closeVariation() {
+  variationPreview = null;
+  selectedCandidateLoc = null;
+  refreshVariationControls();
+  renderCandidates();
+  drawBoard();
+}
+
+function refreshVariationControls() {
+  const controls = $('#variation-controls');
+  controls.hidden = !variationPreview;
+  if (!variationPreview) return;
+  const {frames, step, candidate} = variationPreview;
+  const move = frames[step].loc;
+  const vertex = move === undefined ? '' : move === -1 ? tr('pass') : candidateName(move);
+  $('#variation-step').textContent = [tr('pvTitle'), candidateName(candidate.loc), step + ' / ' + (frames.length - 1), vertex].filter(Boolean).join(' · ');
+  $('#variation-back').disabled = !step;
+  $('#variation-forward').disabled = step === frames.length - 1;
+}
+
 function clearPositionAnalysis() {
+  variationPreview = null;
+  refreshVariationControls();
   analyzedNode = null;
   analyzedBoard = null;
   analyzedKomi = null;
@@ -326,8 +381,51 @@ async function loadSelectedModel({automatic=false,id=$('#model-select').value}={
 function legalCandidates(candidates){return candidates.filter(c=>{if(c.loc===boardSize()*boardSize())return true;const x=c.loc%boardSize(),y=Math.floor(c.loc/boardSize());if(board[y]?.[x])return false;try{const ko=last&&!last.pass&&positionHistory.length>1?positionHistory.at(-2):null;applyMove(board,toPlay,x,y,true,ko);return true}catch{return false}}).slice(0,8)}
 function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRST'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
 function updateCandidateVisitSummary(){const completed=candidateAnalysis.filter(candidate=>candidate.winrate!==null);const visits=completed.reduce((sum,candidate)=>sum+candidate.visits,0);$('#visits').textContent=completed.length?tr('candidateSearchSummary',{candidates:completed.length,visits,rounds:candidateAnalysisRounds}):candidateAnalysis.length?`0 / ${candidateAnalysis.length}`:tr('neuralInference')}
-function updateBoardCandidateCallout(){const callout=$('#analysis-board-callout');if(!callout)return;const candidate=candidateAnalysis.find(item=>item.loc===selectedCandidateLoc&&item.winrate!==null)||candidateAnalysis.find(item=>item.winrate!==null);if(!candidate||analysisOutputType!=='position'||$('#analysis-results').hidden){callout.hidden=true;return}callout.textContent=`${candidateName(candidate.loc)} · ${(candidate.winrate*100).toFixed(1)}%`;callout.hidden=false}
-function renderCandidates(){const list=$('#candidate-list');list.innerHTML=candidateAnalysis.map((candidate,index)=>`<li class="candidate-row${candidate.loc===selectedCandidateLoc?' selected':''}" role="button" tabindex="0" aria-pressed="${candidate.loc===selectedCandidateLoc}" data-candidate-loc="${candidate.loc}"><span class="candidate-rank">${index+1}</span><b class="candidate-coordinate">${candidateName(candidate.loc)}</b><span class="candidate-search-visits">${candidate.visits?tr('candidateVisits',{visits:candidate.visits}):'—'}</span><span class="candidate-winrate">${candidate.winrate===null?tr('searching'):`${(candidate.winrate*100).toFixed(1)}%`}</span></li>`).join('');list.querySelectorAll('.candidate-row').forEach(row=>{const select=()=>{selectedCandidateLoc=Number(row.dataset.candidateLoc);renderCandidates();drawBoard()};row.onclick=select;row.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select()}}});updateBoardCandidateCallout()}
+function updateBoardCandidateCallout() {
+  refreshVariationControls();
+  const callout = $('#analysis-board-callout');
+  const candidate = variationPreview?.candidate || candidateAnalysis.find(item => item.winrate != null);
+  callout.hidden = !candidate || analysisOutputType !== 'position' || $('#analysis-results').hidden;
+  if (!callout.hidden) {
+    const message = candidateName(candidate.loc) + ' · ' + (candidate.winrate * 100).toFixed(1) + '%';
+    if (callout.textContent !== message) callout.textContent = message;
+  }
+}
+
+function renderCandidates() {
+  const list = $('#candidate-list');
+  const previousFocus = document.activeElement.closest('[data-candidate-loc]')?.dataset.candidateLoc;
+  const rows = candidateAnalysis.map((candidate, index) => {
+    const row = document.createElement('li');
+    row.className = 'candidate-row';
+    row.classList.toggle('selected', candidate.loc === selectedCandidateLoc);
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.setAttribute('aria-pressed', String(candidate.loc === selectedCandidateLoc));
+    row.dataset.candidateLoc = candidate.loc;
+    const rate = candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%';
+    for (const [style, text] of [
+      ['rank', index+1], ['coordinate', candidateName(candidate.loc)],
+      ['search-visits', candidate.visits ? tr('candidateVisits', {visits:candidate.visits}) : '—'],
+      ['winrate', rate],
+    ]) {
+      const span = document.createElement('span');
+      span.className = 'candidate-' + style;
+      span.textContent = text;
+      row.append(span);
+    }
+    row.onclick = () => { if (candidate.winrate != null) openVariation(candidate); };
+    row.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
+    };
+    return row;
+  });
+  list.replaceChildren(...rows);
+  if (previousFocus !== undefined) {
+    rows.find(row => row.dataset.candidateLoc === previousFocus)?.focus({preventScroll:true});
+  }
+  updateBoardCandidateCallout();
+}
 function refreshAnalysisButton(){const button=$('#analyze-position');if(!button)return;button.textContent=tr(analysisActive?'stopAnalysis':'analyzePosition');button.setAttribute('aria-pressed',String(analysisActive));button.classList.toggle('is-running',analysisActive);button.disabled=!engineReady||analysisStopping||exclusiveAiAction;
   $('#review-game').disabled = $('#play-ai').disabled = !engineReady || exclusiveAiAction;
   $('#model-center').disabled = exclusiveAiAction;
@@ -910,6 +1008,26 @@ function drawBoard() {
       ctx.beginPath(); ctx.arc(px, py, dotRadius * .76, 0, Math.PI * 2); ctx.fill();
     }
   }
+  if (variationPreview) {
+    const frame = variationPreview.frames[variationPreview.step];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold ' + Math.round(step * .46) + 'px sans-serif';
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const color = frame.grid[y][x];
+      if (!color) continue;
+      const px = pad + x * step, py = pad + y * step;
+      paintStone(ctx, px, py, step * .455, color);
+      const number = frame.labels.get(y * size + x);
+      if (number) {
+        ctx.fillStyle = color === BLACK ? '#fff' : '#161a24';
+        ctx.fillText(String(number), px, py);
+      }
+    }
+    ctx.restore();
+    scheduleAmbientFrame();
+    return;
+  }
   if (showRuleEstimate && ruleOwnershipMap?.length === size * size) {
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const owner = ruleOwnershipMap[y * size + x];
@@ -1262,6 +1380,24 @@ function applySettings(event) {
 function restoreSettings(){const before=$('#settings-dialog').dataset.before;if(before){prefs=JSON.parse(before);applyPrefs()}}
 function showGameChooser(games){const dialog=$('#game-chooser');const select=$('#game-choice');select.innerHTML=games.map((g,i)=>{const name=escapeHtml(g.props.GN?.[0]||g.props.PB?.[0]||tr('unknownGame'));return `<option value="${i}">${i+1}. ${tr('gameEntry',{name,nodes:countNodes(g)})}</option>`}).join('');dialog.showModal();$('#choose-game').onclick=()=>{const index=Number(select.value);loadSgfTree(games[index],games)}}
 function bind(){
+ $('#variation-back').onclick = () => changeVariationStep(-1);
+ $('#variation-forward').onclick = () => changeVariationStep(1);
+ $('#variation-close').onclick = closeVariation;
+ $('#variation-play').onclick = () => {
+   if (!variationPreview) return;
+   const loc = variationPreview.candidate.loc, size = boardSize();
+   closeVariation();
+   try { appendMove(loc % size, Math.floor(loc / size), loc === size * size); }
+   catch (error) { toast(error.message || tr('illegal')); }
+ };
+ document.addEventListener('keydown', event => {
+   if (!variationPreview || document.querySelector('dialog[open]') || event.target.closest('input, textarea, select, [contenteditable=true]')) return;
+   if (!['ArrowLeft', 'ArrowRight', 'Escape'].includes(event.key)) return;
+   event.preventDefault();
+   event.stopPropagation();
+   if (event.key === 'Escape') closeVariation();
+   else changeVariationStep(event.key === 'ArrowLeft' ? -1 : 1);
+ }, true);
  $('#language').onchange=e=>{language=e.target.value;localStorage.removeItem(LANGUAGE_COOKIE);saveLanguageCookie(language);applyLanguage();refresh();refreshModels().catch(error=>console.warn('Could not refresh localized model list',error))};$('#settings-open').onclick=openSettings;
  $('#new-game').onclick=()=>setupNew(Number(prefs.size));$('#import-button').onclick=()=>$('#file-input').click();$('#file-input').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const games=parseSgfBytes(await f.arrayBuffer());if(games.length>1)showGameChooser(games);else loadSgfTree(games[0],games)}catch(err){console.error(err);toast(tr('badSgf'))}e.target.value=''};
  $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=()=>next(0);$('#previous').onclick=previous;$('#next').onclick=()=>next(0);$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=n.children[0];navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;$('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
@@ -1278,7 +1414,16 @@ function bind(){
    },
    getPreview: () => touchPreviewAnchor,
    position: () => board,
-   mark: point => addMarkup(point.x, point.y),
+   inspect(point) {
+     if (variationPreview) return true;
+     if ($('#markup-tool').value !== 'none') return false;
+     const loc = point.y * boardSize() + point.x;
+     const candidate = candidateAnalysis.find(item => item.loc === loc && item.winrate != null);
+     if (!candidate) return false;
+     openVariation(candidate);
+     return true;
+   },
+   mark: point => !variationPreview && addMarkup(point.x, point.y),
    play(point) {
      try { appendMove(point.x, point.y); }
      catch (error) { toast(error.message || tr('illegal')); }

@@ -75,3 +75,9 @@ body.light .markup-bar select,body.light .markup-bar input{background:#f0f1f3;co
 @media(max-width:790px){.side-column{grid-template-rows:minmax(350px,auto) auto auto}.analysis-results{max-height:40vh}.candidate-list{grid-template-columns:1fr}.ai-actions #analyze-position{min-width:0;flex:1}.panel-drag-handle{display:none}}
 @media(prefers-reduced-motion:reduce){.loading-spinner,.indeterminate-progress::-webkit-progress-value,.indeterminate-progress::-moz-progress-bar{animation:none}}
 @media(max-width:790px){.panel-drag-handle{display:grid;place-items:center;width:44px;height:44px;font-size:1.15rem;touch-action:none}.panel-tools{gap:5px}.analysis-panel{min-height:0}}
+
+#variation-controls:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.55rem; margin:.65rem 0; }
+#variation-step { font-weight:700; font-variant-numeric:tabular-nums; }
+.variation-actions { display:flex; flex-wrap:wrap; gap:.35rem; }
+.variation-actions button { min-height:44px; min-width:44px; }
+.board-wrap:has(+ #variation-controls:not([hidden])) #board-estimate { display:none; }

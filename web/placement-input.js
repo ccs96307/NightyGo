@@ -10,7 +10,7 @@ export function resolveTouchPlacement(preview, point) {
 
 // Confirm on release so a drag away from an already previewed intersection
 // cannot place the stone the moment the finger touches the board.
-export function bindBoardPointers(canvas, {pointAt, previewAt, getPreview, position, mark, play}) {
+export function bindBoardPointers(canvas, {pointAt, previewAt, getPreview, position, mark, play, inspect = () => false}) {
   let gesture = null;
   const same = (a, b) => a && b && a.x === b.x && a.y === b.y;
   canvas.onpointerdown = event => {
@@ -18,7 +18,7 @@ export function bindBoardPointers(canvas, {pointAt, previewAt, getPreview, posit
     const point = pointAt(event);
     if (!point || mark(point)) return;
     if (event.pointerType !== 'touch') {
-      play(point);
+      if (!inspect(point)) play(point);
       return;
     }
     const {confirm} = resolveTouchPlacement(getPreview(), point);
@@ -41,6 +41,10 @@ export function bindBoardPointers(canvas, {pointAt, previewAt, getPreview, posit
     gesture = null;
     if (previous.board !== position()) return;
     const point = pointAt(event);
+    if (same(point, previous.start) && inspect(point)) {
+      previewAt(null, true);
+      return;
+    }
     if (previous.confirm && same(point, previous.start)) {
       previewAt(null, true);
       play(point);

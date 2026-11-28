@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 from PySide6 import QtCore
 
+from nightygo.model import BLACK, ReplayPosition
+
 logger = logging.getLogger(__name__)
 
 
@@ -152,6 +154,7 @@ class GtpEngine(QtCore.QObject):
     rootInfoUpdated = QtCore.Signal(object)
     ownershipUpdated = QtCore.Signal(object)
     errorOccurred = QtCore.Signal(str)
+    positionFailed = QtCore.Signal(str)
     outputReceived = QtCore.Signal(str)
 
     STOPPED = "Stopped"
@@ -181,6 +184,11 @@ class GtpEngine(QtCore.QObject):
         self._stderr_buffer = ""
         self._name = ""
         self._version = ""
+        self._sync_first_id = 0
+        self._sync_final_id: int | None = None
+        self._sync_target: tuple[ReplayPosition, float, str] | None = None
+        self._synced: tuple[ReplayPosition, float, str] | None = None
+        self._default_rules = ""
         self._pending_config: EngineConfig | None = None
         self._stopping = False
 
@@ -205,6 +213,8 @@ class GtpEngine(QtCore.QObject):
             self._fail("Select a GTP engine executable first")
             return
         self._pending_config = None
+        self._sync_target = self._synced = None
+        self._default_rules = ""
         self._stopping = False
         self._queue.clear()
         self._inflight.clear()
@@ -239,7 +249,53 @@ class GtpEngine(QtCore.QObject):
         if not command.strip() or "\n" in command or "\r" in command:
             self.errorOccurred.emit("Invalid GTP command")
             return None
+        self._synced = self._sync_target = None
         return self._enqueue(command.strip())
+
+    def sync_position(self, replay: ReplayPosition, komi: float, rules: str = "") -> int | None:
+        """Restore the actual move sequence, keeping capture and ko history in KataGo."""
+        if self.status != self.READY:
+            self.errorOccurred.emit("The GTP engine is not ready")
+            return None
+        size = len(replay.initial_board)
+        rules = rules.strip().casefold().replace(" ", "-")
+        # SGF RU is free text. Use the engine's original config for unrecognized descriptions.
+        if rules not in {"aga", "aga-button", "bga", "chinese", "chinese-ogs", "japanese", "korean",
+                         "new-zealand", "stone-scoring", "ancient-territory", "tromp-taylor"}:
+            rules = self._default_rules
+        target = (replay, komi, rules)
+        commands = []
+        start = 0
+        if self._synced is not None:
+            previous, previous_komi, previous_rules = self._synced
+            if (previous.initial_board == replay.initial_board and previous_komi == komi
+                    and previous_rules == rules and previous.moves == replay.moves[:len(previous.moves)]):
+                start = len(previous.moves)
+            else:
+                self._synced = None
+        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
+        if self._synced is None:
+            commands.extend((f"boardsize {size}", "clear_board"))
+            if rules:
+                commands.append(f"kata-set-rules {rules}")
+            commands.append(f"komi {komi:g}")
+            stones = [f"{'B' if color == BLACK else 'W'} {columns[x]}{size - y}"
+                      for y, row in enumerate(replay.initial_board)
+                      for x, color in enumerate(row) if color]
+            if stones:
+                commands.append("set_position " + " ".join(stones))
+        for move in replay.moves[start:]:
+            vertex = "pass" if move.point is None else f"{columns[move.point[0]]}{size - move.point[1]}"
+            commands.append(f"play {'B' if move.color == BLACK else 'W'} {vertex}")
+        if not commands:
+            commands.append("get_komi")  # Completion barrier for an unchanged board.
+        self._synced = None
+        self._sync_target = target
+        self._sync_first_id = self._next_id
+        for command in commands[:-1]:
+            self._enqueue(command, tag="sync")
+        self._sync_final_id = self._enqueue(commands[-1], tag="sync_final")
+        return self._sync_final_id
 
     def set_position(self, board_size: int, komi: float) -> None:
         """Clear the engine board and apply board size and komi."""
@@ -293,6 +349,8 @@ class GtpEngine(QtCore.QObject):
         for command in tuple(self._queue):
             if command.tag == "analysis":
                 self._queue.remove(command)
+                self._queue = deque(c for c in self._queue if not c.tag.startswith("sync"))
+                self._synced = self._sync_target = None
                 self._set_status(self.READY)
                 return
         if any(command.tag == "stop_analysis" for command in self._inflight.values()):
@@ -385,7 +443,12 @@ class GtpEngine(QtCore.QObject):
             message = response or f"Engine rejected command: {command.text}"
             logger.warning("GTP command failed: %s: %s", command.text, message)
             self.errorOccurred.emit(message)
-            if command.tag.startswith("handshake"):
+            if command.tag.startswith("sync") and command.command_id >= self._sync_first_id:
+                self._queue = deque(c for c in self._queue if not c.tag.startswith("sync") and c.tag != "analysis")
+                self._synced = self._sync_target = None
+                self.positionFailed.emit(message)
+                self._set_status(self.READY)
+            elif command.tag.startswith("handshake"):
                 self._fail(f"GTP handshake failed: {message}")
             elif command.tag in ("analysis", "stop_analysis"):
                 self._analysis_command_finished()
@@ -397,9 +460,18 @@ class GtpEngine(QtCore.QObject):
             self._enqueue("version", tag="handshake_version")
         elif command.tag == "handshake_version":
             self._version = response
+            if self._name.casefold() == "katago":
+                self._enqueue("kata-get-rules", tag="handshake_rules")
+                return
             self._set_status(self.READY)
             self.ready.emit(self._name, self._version)
             logger.info("GTP engine ready: %s %s", self._name, self._version)
+        elif command.tag == "handshake_rules":
+            self._default_rules = response
+            self._set_status(self.READY)
+            self.ready.emit(self._name, self._version)
+        elif command.tag == "sync_final" and command.command_id == self._sync_final_id:
+            self._synced, self._sync_target = self._sync_target, None
         elif command.tag in ("analysis", "stop_analysis"):
             self._analysis_command_finished()
 

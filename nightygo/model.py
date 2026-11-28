@@ -24,6 +24,14 @@ class Move:
 
 
 @dataclass(frozen=True)
+class ReplayPosition:
+    """Setup board and all moves since the last SGF placement edit."""
+
+    initial_board: Board
+    moves: tuple[Move, ...]
+
+
+@dataclass(frozen=True)
 class _Snapshot:
     board: Board
     to_play: int
@@ -56,6 +64,11 @@ class GoGame:
     def board(self) -> Board:
         """Return the current immutable board snapshot, indexed as [row][column]."""
         return self._board
+
+    def replay_position(self) -> ReplayPosition:
+        """Return the move history rooted at the latest actual setup position."""
+        move_count = len(self._position_history) - 1
+        return ReplayPosition(self._position_history[0], tuple(self.moves[len(self.moves) - move_count:]))
 
     @property
     def can_undo(self) -> bool:

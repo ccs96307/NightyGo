@@ -78,6 +78,37 @@ class KataGoInfoTests(unittest.TestCase):
         self.assertEqual(parse_katago_ownership(line), (0.2, -0.4, 0.8))
 
 
+class GtpReplayTests(unittest.TestCase):
+    def commands(self, game):
+        engine = GtpEngine()
+        engine._status = engine.READY
+        engine.sync_position(game.replay_position(), 6.5, "Japanese")
+        return [command.text for command in engine._queue]
+
+    def test_sends_setup_and_complete_ko_capture_history(self):
+        from nightygo.sgf import parse_sgf
+        from nightygo.sgf_session import SgfGameSession
+
+        sgf = "(;SZ[9];B[ii];AW[bb][ac][cc][bd]AB[ab][cb][ba]AE[ii]PL[B];B[bc])"
+        game = SgfGameSession(parse_sgf(sgf).games[0], start_at_end=True).game
+        self.assertEqual(game.last_move.captured, ((1, 1),))
+        commands = self.commands(game)
+        self.assertEqual(commands[:4], ["boardsize 9", "clear_board", "kata-set-rules japanese", "komi 6.5"])
+        self.assertIn("W B8", commands[4])
+        self.assertNotIn("J1", commands[4])
+        self.assertEqual(commands[5:], ["play B B7"])
+
+    def test_normal_moves_and_passes_use_no_artificial_setup(self):
+        from nightygo.model import GoGame
+
+        game = GoGame(9)
+        game.play(0, 0)
+        game.pass_turn()
+        self.assertEqual(self.commands(game)[4:], ["play B A9", "play W pass"])
+        game.undo()
+        self.assertEqual(self.commands(game)[4:], ["play B A9"])
+
+
 class GtpProcessTests(unittest.TestCase):
     def test_replacing_engine_does_not_terminate_replacement(self) -> None:
         app = QApplication.instance() or QApplication([])

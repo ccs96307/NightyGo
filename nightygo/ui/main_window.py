@@ -14,7 +14,7 @@ from nightygo.game_controller import GameController
 from nightygo.i18n import LANGUAGES, retranslate_widget_tree, translate
 from nightygo.library import GameLibrary
 from nightygo.materials import STONE_MATERIALS
-from nightygo.model import BLACK, WHITE
+from nightygo.model import BLACK, WHITE, ReplayPosition
 from nightygo.model_center import (
     ModelCenterDialog,
     apply_config_argument,
@@ -65,6 +65,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._engine.errorOccurred.connect(
             lambda message: self.statusBar().showMessage(message, 7000)
         )
+        self._engine.positionFailed.connect(self._position_sync_failed)
         self._engine.outputReceived.connect(self._engine_output_received)
         self._engine.analysisUpdated.connect(self._analysis_updated)
         self._engine.rootInfoUpdated.connect(self._root_info_updated)
@@ -132,7 +133,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_requested = False
         self._analysis_restart_pending = False
         self._analysis_position = None
-        self._review_positions: list[tuple[tuple[tuple[int, ...], ...], int, int, object]] = []
+        self._review_positions: list[tuple[ReplayPosition, int, int, object]] = []
         self._review_results: list[tuple[int, float]] = []
         self._review_stones_command: int | None = None
         self._review_waiting_analysis_response = False
@@ -844,26 +845,26 @@ class MainWindow(QtWidgets.QMainWindow):
         elif "neural net" in message or "loading model" in message:
             self._analysis_status.setText(self._t("Loading the selected AI model…"))
 
-    def _request_current_position_analysis(self) -> None:
-        self._analysis_requested = True
-        self._analysis_restart_pending = False
-        self._analysis_position = self._current_analysis_position()
+    def _sync_engine_position(self, replay: ReplayPosition) -> int | None:
         root = self._controller.root
         try:
             komi = float((root.values("KM") or ["6.5"])[0])
         except ValueError:
             komi = 6.5
-        self._engine.set_position(self.game.size, komi)
-        black: list[str] = []
-        white: list[str] = []
-        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
-        for y, row in enumerate(self.game.board):
-            for x, color in enumerate(row):
-                if color == 0:
-                    continue
-                vertex = f"{columns[x]}{self.game.size - y}"
-                (black if color == BLACK else white).append(vertex)
-        self._engine.set_stones(tuple(black), tuple(white))
+        return self._engine.sync_position(replay, komi, (root.values("RU") or [""])[0])
+
+    def _position_sync_failed(self, message: str) -> None:
+        self._analysis_requested = self._analysis_restart_pending = False
+        self._review_stones_command = None
+        if self._reviewing:
+            self._stop_game_review()
+        self._analysis_status.setText(message)
+
+    def _request_current_position_analysis(self) -> None:
+        self._analysis_requested = True
+        self._analysis_restart_pending = False
+        self._analysis_position = self._current_analysis_position()
+        self._sync_engine_position(self.game.replay_position())
         player = "B" if self.game.to_play == BLACK else "W"
         self._engine.start_analysis(player, interval_ms=500)
 
@@ -985,7 +986,7 @@ class MainWindow(QtWidgets.QMainWindow):
         session = SgfGameSession(self._controller.root)
         positions = []
         while True:
-            positions.append((tuple(tuple(row) for row in session.game.board), session.game.to_play, len(session.path) - 1, session.current_node))
+            positions.append((session.game.replay_position(), session.game.to_play, len(session.path) - 1, session.current_node))
             if not session.can_advance:
                 break
             session.next(0)
@@ -1005,20 +1006,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._reviewing or self._review_index >= len(self._review_positions):
             self._finish_game_review()
             return
-        board, _to_play, move_number, _node = self._review_positions[self._review_index]
-        try:
-            komi = float((self._controller.root.values("KM") or ["6.5"])[0])
-        except ValueError:
-            komi = 6.5
-        self._engine.set_position(self.game.size, komi)
-        black, white = [], []
-        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
-        for y, row in enumerate(board):
-            for x, color in enumerate(row):
-                if color:
-                    vertex = f"{columns[x]}{self.game.size - y}"
-                    (black if color == BLACK else white).append(vertex)
-        self._review_stones_command = self._engine.set_stones(tuple(black), tuple(white))
+        replay, _to_play, move_number, _node = self._review_positions[self._review_index]
+        self._review_stones_command = self._sync_engine_position(replay)
         self._review_timer.stop()
         self._analysis_status.setText(self._t("Reviewing move {number} ({current}/{total})…", number=move_number, current=self._review_index + 1, total=len(self._review_positions)))
 
@@ -1470,7 +1459,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def _current_analysis_position(self):
-        return (self._controller.game, tuple(self._controller.root.values("KM")))
+        return (self._controller.game, tuple(self._controller.root.values("KM")), tuple(self._controller.root.values("RU")))
 
     def _refresh(self) -> None:
         self.game = self._controller.game

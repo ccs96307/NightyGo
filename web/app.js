@@ -1,3 +1,4 @@
+import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
@@ -122,7 +123,7 @@ const savedPrefs = readStore('ng.preferences', null);
 let prefs = Object.assign({board:savedPrefs?'wood':'night',stones:savedPrefs?'classic':'moon',size:19,font:17,sound:'01',motion:'full',theme:'dark'}, savedPrefs || {});
 if (savedPrefs?.font === 15) prefs.font = 17;
 let pendingLinePoint=null;
-let collectionTrees=[], root, current, board = [], captures = {[BLACK]:0,[WHITE]:0}, toPlay = BLACK, last = null, path = [], positionHistory=[], dirty=false, pointer=null, touchPreviewAnchor=null, animationFrame=0, library=readStore('ng.library',[]), pendingInstall, engineWorker=null, activeModelId='', engineBoardSize=0, engineReady=false, analyzedNode=null, analyzedBoard=null, ownershipMap=null, engineRequestId=0;
+let collectionTrees=[], root, current, board = [], captures = {[BLACK]:0,[WHITE]:0}, toPlay = BLACK, last = null, path = [], positionHistory=[], koHistory=[], dirty=false, pointer=null, touchPreviewAnchor=null, animationFrame=0, library=readStore('ng.library',[]), pendingInstall, engineWorker=null, activeModelId='', engineBoardSize=0, engineReady=false, analyzedNode=null, analyzedBoard=null, ownershipMap=null, engineRequestId=0;
 let ruleOwnershipMap=null,ruleEstimate=null,ruleEstimateBoard=null,ruleEstimateNode=null,ruleEstimateKomi=null,deadStoneMap=null,showRuleEstimate=false,showDeadSuggestions=false,showAiOwnership=false;
 let animationTimer = 0, gpuState = 'unknown', gpuReason = 'checking', gpuError = '', modelAvailable = false;
 const engineRequestCancels = new Map();
@@ -149,7 +150,7 @@ for (const [locale, [pvTitle, pvPrevious, pvNext, pvPlay, pvClose]] of Object.en
 function openVariation(candidate) {
   const first = candidate.loc === boardSize() ** 2 ? -1 : candidate.loc;
   const line = candidate.pv?.[0] === first ? candidate.pv : [first];
-  const frames = variationFrames(board, toPlay, line, applyMove, positionHistory.at(-2));
+  const frames = variationFrames(board, toPlay, line, moveRules(root.props.RU?.[0]), koHistory);
   if (frames.length < 2) return;
   variationPreview = {frames, step: 1, candidate};
   selectedCandidateLoc = candidate.loc;
@@ -745,22 +746,18 @@ function setupNew(size = Number(prefs.size), persist = true) {
   return !persist || saveRecovery();
 }
 function boardSize(){return sgfBoardSize(root)}
-function neighbors(x,y,n){return [[x-1,y],[x+1,y],[x,y-1],[x,y+1]].filter(([a,b])=>a>=0&&b>=0&&a<n&&b<n)}
-function groupInfo(grid,x,y){const color=grid[y][x],group=[],lib=new Set(),seen=new Set([`${x},${y}`]),stack=[[x,y]];while(stack.length){const [cx,cy]=stack.pop();group.push([cx,cy]);for(const [nx,ny] of neighbors(cx,cy,grid.length)){if(grid[ny][nx]===0)lib.add(`${nx},${ny}`);else if(grid[ny][nx]===color&&!seen.has(`${nx},${ny}`)){seen.add(`${nx},${ny}`);stack.push([nx,ny])}}}return {group,lib}}
-function applyMove(grid,color,x,y,checkKo=false,previous=null){const n=grid.length;if(x<0||y<0||x>=n||y>=n||grid[y][x])throw Error(tr('illegal'));const next=grid.map(r=>r.slice());next[y][x]=color;let captured=[];for(const [nx,ny] of neighbors(x,y,n)){if(next[ny][nx]===3-color){const g=groupInfo(next,nx,ny);if(!g.lib.size){captured.push(...g.group);for(const [gx,gy] of g.group)next[gy][gx]=0}}}if(!groupInfo(next,x,y).lib.size)throw Error(tr('illegal'));if(checkKo&&previous&&sameBoard(next,previous))throw Error(tr('illegal'));return {grid:next,captured}}
-function sameBoard(a,b){return a.length===b.length&&a.every((r,y)=>r.every((v,x)=>v===b[y][x]))}
 function installPosition(nodes, position) {
   path = nodes;
   current = nodes.at(-1);
-  ({board, captures, toPlay, last, positionHistory} = position);
+  ({board, captures, toPlay, last, positionHistory, koHistory} = position);
   pointer = touchPreviewAnchor = null;
 }
 function rebuild() {
-  installPosition(path, replayPath(path, applyMove));
+  installPosition(path, replayPath(path));
 }
 function selectPath(nodes) {
   try {
-    installPosition(nodes, replayPath(nodes, applyMove));
+    installPosition(nodes, replayPath(nodes));
     if (reviewSession?.line[0] === root) {
       const index = reviewSession.points.findIndex(p => reviewSession.line[p.index] === current);
       if (index >= 0) {
@@ -786,11 +783,11 @@ function appendMove(x, y, pass = false) {
   const node = {props: {[color === BLACK ? 'B' : 'W']: [pass ? '' : String.fromCharCode(97+x, 97+y)]}, children: []};
   const nodes = [...path, node];
   if (!pass) {
-    const previousBoard = last && !last.pass ? positionHistory.at(-2) : null;
-    applyMove(board, color, x, y, true, previousBoard);
+    try { playMove(board, color, x, y, moveRules(root.props.RU?.[0]), koHistory); }
+    catch { throw Error(tr('illegal')); }
   }
-  const position = replayPath(nodes, applyMove);
-  const captured = position.captures[color] - captures[color];
+  const position = replayPath(nodes);
+  const captured = position.captures[BLACK] + position.captures[WHITE] - captures[BLACK] - captures[WHITE];
   current.children.push(node);
   installPosition(nodes, position);
   dirty = true;
@@ -944,7 +941,7 @@ function loadSgfTree(tree, collection = [tree]) {
   while (nodes.at(-1).children.length) nodes.push(nodes.at(-1).children[0]);
   let position;
   try {
-    position = replayPath(nodes, applyMove);
+    position = replayPath(nodes);
   } catch {
     toast(tr('badSgf'));
     return;
@@ -1255,7 +1252,7 @@ function drawBoard() {
   }
   if(candidateAnalysis.length){ctx.save();const dpr=window.devicePixelRatio||1,cellCss=step/dpr,smallBoard=cellCss<34;ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`800 ${Math.max(11,Math.min(16,cellCss*(smallBoard ? .3 : .29)))*dpr}px Manrope, sans-serif`;candidateAnalysis.forEach((candidate,index)=>{if(candidate.loc>=size*size||candidate.winrate===null)return;const x=pad+(candidate.loc%size)*step,y=pad+Math.floor(candidate.loc/size)*step,selected=candidate.loc===selectedCandidateLoc;ctx.fillStyle=selected?'rgba(13,29,47,.96)':'rgba(13,21,36,.92)';ctx.strokeStyle=selected||index===0?'#8debd4':'#a7c5ff';ctx.lineWidth=Math.max(2,step*(selected ? .06 : .045));ctx.beginPath();ctx.arc(x,y,step*(smallBoard ? .32 : .41),0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#f4f7ff';ctx.fillText(smallBoard?String(index+1):`${(candidate.winrate*100).toFixed(1)}%`,x,y)});ctx.restore()}
   drawMarkups(ctx, pad, step);
-  if (last && !last.pass) {
+  if (last && !last.pass && board[last.y][last.x] === last.color) {
     const x = pad + last.x * step, y = pad + last.y * step;
     ctx.strokeStyle = last.color === BLACK ? '#f7e0ad' : '#283244';
     ctx.lineWidth = Math.max(1.2, width * .0024);
@@ -1507,6 +1504,13 @@ for (const [locale,label] of Object.entries({en:'Rules', 'zh-Hant':'規則', 'zh
 }
 const infoFields = {RU: 'edit-rules', PB: 'edit-black', PW: 'edit-white', EV: 'edit-event', RE: 'edit-result', KM: 'edit-komi'};
 
+for (const [locale,message] of Object.entries({
+  en:'This record contains a move that is illegal under these rules.',
+  'zh-Hant':'棋譜中有不符合這組規則的著手。',
+  'zh-Hans':'棋谱中有不符合这组规则的着手。',
+  ja:'棋譜に、このルールでは打てない手があります。',
+  ko:'기보에 이 규칙에서 허용되지 않는 수가 있습니다.',
+})) I18N[locale].ruleConflict = message;
 function openGameInfo() {
   for (const [key, id] of Object.entries(infoFields)) {
     document.getElementById(id).value = root.props[key]?.[0] ?? '';
@@ -1514,6 +1518,7 @@ function openGameInfo() {
   const handicap = $('#edit-handicap');
   handicap.value = root.props.HA?.[0] ?? '0';
   handicap.disabled = ![9,13,19].includes(boardSize()) || root.children.length > 0 || !!(root.props.B || root.props.W);
+  $('#edit-rules').setCustomValidity('');
   $('#info-dialog').showModal();
 }
 
@@ -1521,6 +1526,31 @@ function applyGameInfo(event) {
   if (event.submitter?.value !== 'default') return;
   const handicap = Number($('#edit-handicap').value);
   const oldRules = root.props.RU?.[0];
+  const rulesField = $('#edit-rules'), newRules = rulesField.value.trim();
+  if (moveRules(oldRules).suicide && !moveRules(newRules).suicide) {
+    // A variation can contain a self-capture even when the current line does
+    // not. Check all leaf paths before changing any metadata or board state.
+    const candidateRoot = {...root, props:{...root.props, RU:[newRules]}};
+    const line = [candidateRoot], nextChild = [0];
+    try {
+      while (line.length) {
+        const n = line.at(-1), i = nextChild.at(-1);
+        if (i < n.children.length) {
+          nextChild[nextChild.length-1]++;
+          line.push(n.children[i]);
+          nextChild.push(0);
+        } else {
+          if (!n.children.length) replayPath(line);
+          line.pop(); nextChild.pop();
+        }
+      }
+    } catch {
+      event.preventDefault();
+      rulesField.setCustomValidity(tr('ruleConflict'));
+      rulesField.reportValidity();
+      return;
+    }
+  }
   if (!$('#edit-handicap').disabled && handicap !== Number(root.props.HA?.[0] || 0)) {
     if (handicap) {
       root.props.HA = [String(handicap)];
@@ -1634,7 +1664,7 @@ function bind(){
      catch (error) { toast(error.message || tr('illegal')); }
    },
  });canvas.onkeydown=e=>{if(e.key==='ArrowLeft')previous();if(e.key==='ArrowRight')next(0)};window.addEventListener('resize',()=>{resizeCanvas();refreshTree()});new ResizeObserver(()=>{resizeCanvas();refreshTree()}).observe($('#board-wrap'));
- $('#save-comment').onclick=()=>{if(updateComment($('#comment').value))toast(tr('commentSaved'))};$('#edit-info').onclick=openGameInfo;$('#info-dialog form').onsubmit=applyGameInfo;$('#library-search').oninput=refreshLibrary;
+ $('#save-comment').onclick=()=>{if(updateComment($('#comment').value))toast(tr('commentSaved'))};$('#edit-info').onclick=openGameInfo;$('#info-dialog form').onsubmit=applyGameInfo;$('#edit-rules').oninput=e=>e.target.setCustomValidity('');$('#library-search').oninput=refreshLibrary;
  $('#font-size').oninput=e=>{$('#font-value').value=`${e.target.value} px`;document.documentElement.style.setProperty('--font',`${e.target.value}px`)};$('#preview-sound').onclick=()=>playSound($('#placement-sound').value);$('#theme').onchange=e=>applyInterfaceTheme(e.target.value);$('#motion').onchange=e=>{prefs.motion=e.target.value;drawBoard()};$('#board-material').onchange=e=>{prefs.board=e.target.value;drawBoard()};$('#stone-material').onchange=e=>{prefs.stones=e.target.value;drawBoard();drawStonePreviews()};$('#settings-dialog form').onsubmit=applySettings;$('#settings-dialog').addEventListener('close',()=>{if($('#settings-dialog').returnValue!=='default')restoreSettings()});
  $('#install-app').onclick=async()=>{if(pendingInstall){pendingInstall.prompt();pendingInstall=null;$('#install-app').hidden=true}};window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();pendingInstall=e;$('#install-app').hidden=false});window.addEventListener('beforeunload',e=>{if(root&&dirty){saveRecovery();e.preventDefault();e.returnValue=''}});
 }

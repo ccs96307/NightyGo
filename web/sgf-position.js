@@ -1,4 +1,5 @@
 /** Validate and replay a single path before changing the displayed game. */
+import {historyEntry, moveRules, playMove, recordTurn, setHistoryPlayer} from './move-legality.js';
 const BLACK = 1, WHITE = 2;
 
 export function sgfBoardSize(root) {
@@ -37,12 +38,13 @@ export function isSgfPass(value, size) {
   return value === '' || (size <= 19 && value === 'tt');
 }
 
-export function replayPath(nodes, applyMove) {
+export function replayPath(nodes) {
   const root = nodes[0];
   const size = sgfBoardSize(root);
   let board = Array.from({length: size}, () => Array(size).fill(0));
   let toPlay = Number(root.props.HA?.[0]) >= 2 ? WHITE : BLACK;
-  let last = null, positionHistory = [board];
+  let last = null, positionHistory = [board], koHistory = [historyEntry(board,toPlay)];
+  const rules = moveRules(root.props.RU?.[0]);
   const captures = {[BLACK]: 0, [WHITE]: 0};
   for (const {props} of nodes) {
     if (props.AE || props.AB || props.AW) {
@@ -51,29 +53,34 @@ export function replayPath(nodes, applyMove) {
         for (const [x, y] of expandSetup(props[key], size)) board[y][x] = color;
       }
       positionHistory = [board];
+      koHistory = [historyEntry(board,toPlay)];
       last = null;
     }
     if (props.PL) {
       if (!['B', 'W'].includes(props.PL[0])) throw Error('Invalid SGF player');
       toPlay = props.PL[0] === 'W' ? WHITE : BLACK;
+      setHistoryPlayer(koHistory,toPlay);
     }
     if (!props.B && !props.W) continue;
     if (props.B && props.W) throw Error('Two moves in one SGF node');
     const color = props.B ? BLACK : WHITE;
     const [value] = props.B || props.W;
+    setHistoryPlayer(koHistory,color);
     if (isSgfPass(value, size)) {
       last = {color, x: null, y: null, pass: true};
     } else {
       const [x, y] = decodePoint(value, size);
-      const result = applyMove(board, color, x, y);
+      const result = playMove(board, color, x, y, rules);
       board = result.grid;
       captures[color] += result.captured.length;
+      captures[3-color] += result.selfCaptured.length;
       last = {color, x, y};
     }
     toPlay = 3 - color;
     positionHistory.push(board);
+    recordTurn(koHistory,board,toPlay,last.pass,rules);
   }
-  return {board, toPlay, last, captures, positionHistory};
+  return {board, toPlay, last, captures, positionHistory, koHistory};
 }
 
 // Event opcodes match the browser engine's RecordOp. The end marker keeps every

@@ -1,0 +1,98 @@
+--- a/cpp/kataeval/kataeval.cpp
++++ b/cpp/kataeval/kataeval.cpp
+@@ -84,6 +84,7 @@
+   std::vector<int> childMoves;     // candidate child moves (y*N+x, or -1 pass)
+   std::vector<float> childPriors;  // normalized policy priors over the children
+   std::vector<SNode*> children;    // lazily created on first descent
++  double leadSumWhite = 0.0;       // Sum of point leads from the same evaluated leaves.
+   double valueSumWhite = 0.0;      // Σ backed-up utilities (white perspective, [-1,1])
+   int visits = 0;
+   int virtualLoss = 0;             // transient, for batched divergence
+@@ -107,9 +108,9 @@
+   for(int y = 0; y < gYLen; y++)
+     for(int x = 0; x < gXLen; x++) {
+       Loc loc = Location::getLoc(x, y, gXLen);
+-      if(hist.isLegal(board, loc, pla)) cand.push_back({policyLogits[y*gXLen + x], y*gXLen + x});
++      if(hist.isLegal(board, loc, pla)) cand.push_back({policyLogits[y*gXLen + x] * gPostProcess.outputScaleMultiplier, y*gXLen + x});
+     }
+-  cand.push_back({policyLogits[hw], -1});  // pass is always legal
++  cand.push_back({policyLogits[hw] * gPostProcess.outputScaleMultiplier, -1});  // pass is always legal
+   int K = std::min((int)cand.size(), topK);
+   std::partial_sort(cand.begin(), cand.begin() + K, cand.end(),
+                     [](const std::pair<float,int>& a, const std::pair<float,int>& b){ return a.first > b.first; });
+@@ -125,15 +126,25 @@
+ 
+ // PUCT child selection. pla = player to move at `node` (sign-flips white utility).
+ int selectChildPUCT(const SNode* node, Player pla, double cPUCT) {
+-  double parentN = 0.0;
+-  for(SNode* c : node->children) if(c) parentN += c->visits + c->virtualLoss;
+-  double explore = cPUCT * std::sqrt(parentN + 1e-8);
++  double parentN = 0.0, visitedPrior = 0.0;
++  for(size_t i = 0; i < node->children.size(); i++) {
++    const SNode* c = node->children[i];
++    if(c) {
++      parentN += c->visits + c->virtualLoss;
++      if(c->visits > 0) visitedPrior += node->childPriors[i];
++    }
++  }
++  double explore = cPUCT * std::sqrt(parentN + 1.0);
+   double sign = (pla == P_WHITE) ? 1.0 : -1.0;
++  // New edges inherit the parent's evaluated utility, with a first-play
++  // reduction. A neutral 0 would over-explore losing positions.
++  double firstPlay = node->visits ? sign * node->valueSumWhite / node->visits : 0.0;
++  firstPlay -= 0.2 * std::sqrt(visitedPrior);
+   double best = -1e30; int bestIdx = -1;
+   for(size_t i = 0; i < node->children.size(); i++) {
+-    SNode* c = node->children[i];
++    const SNode* c = node->children[i];
+     double childN = c ? (c->visits + c->virtualLoss) : 0.0;
+-    double q = (c && c->visits > 0) ? sign * (c->valueSumWhite / c->visits) : 0.0;  // FPU 0
++    double q = childN > 0 ? (sign * c->valueSumWhite - c->virtualLoss) / childN : firstPlay;
+     double u = explore * node->childPriors[i] / (1.0 + childN);
+     double score = q + u;
+     if(score > best) { best = score; bestIdx = (int)i; }
+@@ -201,16 +212,23 @@
+ 
+ // The direct backends return side-to-move logits, including for black. Normalize
+ // both direct eval and MCTS leaves to the white perspective used by the public ABI.
+-static void writeWhiteValue(const NNOutput& raw, Player nextPla, float* valueOut) {
++static void writeWhiteValue(const NNOutput& raw, Player nextPla, const Rules& rules, float* valueOut) {
+   const bool white = nextPla == P_WHITE;
+   const float scale = gPostProcess.outputScaleMultiplier;
+   const float signedScale = white ? scale : -scale;
+   valueOut[0] = scale * (white ? raw.whiteWinProb : raw.whiteLossProb);
+   valueOut[1] = scale * (white ? raw.whiteLossProb : raw.whiteWinProb);
+-  // buildBoardHist uses area scoring with superko; no-result is impossible.
+-  valueOut[2] = -1.0e5f;
++  const bool canHaveNoResult = rules.koRule == Rules::KO_SIMPLE || rules.scoringRule == Rules::SCORING_TERRITORY;
++  valueOut[2] = canHaveNoResult ? scale * raw.whiteNoResultProb : -1.0e5f;
+   valueOut[3] = signedScale * raw.whiteScoreMean * gPostProcess.scoreMeanMultiplier;
+   valueOut[4] = signedScale * raw.whiteLead * gPostProcess.leadMultiplier;
++  if(canHaveNoResult) {
++    const float top = std::max({valueOut[0], valueOut[1], valueOut[2]});
++    const double decisive = std::exp(valueOut[0] - top) + std::exp(valueOut[1] - top);
++    const double resultProb = decisive / (decisive + std::exp(valueOut[2] - top));
++    valueOut[3] *= resultProb;
++    valueOut[4] *= resultProb;
++  }
+ }
+ 
+ // Run the net on a prepared board + history and write outputs (raw logits).
+@@ -238,7 +256,7 @@
+   NeuralNet::getOutput(gHandle, gInputs, 1, bufs, outputs);
+   const int hw = gXLen * gYLen;
+   std::memcpy(policyOut, output.policyProbs, (hw + 1) * sizeof(float));  // raw logits
+-  writeWhiteValue(output, nextPla, valueOut);
++  writeWhiteValue(output, nextPla, hist.rules, valueOut);
+   if(ownerOut != nullptr) {
+     const float sign = nextPla == P_WHITE ? 1.0f : -1.0f;
+     for(int i = 0; i < hw; i++)
+@@ -278,7 +296,7 @@
+   const int hw = gXLen * gYLen;
+   for(int i = 0; i < B; i++) {
+     std::memcpy(policyOut + (size_t)i * (hw + 1), outs[i].policyProbs, (hw + 1) * sizeof(float));
+-    writeWhiteValue(outs[i], plas[i], valueOut + i*5);
++    writeWhiteValue(outs[i], plas[i], hists[i]->rules, valueOut + i*5);
+   }
+   return 1;
+ }

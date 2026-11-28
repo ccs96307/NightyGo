@@ -45,7 +45,11 @@ async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
     const logits = Array.from(moduleInstance.HEAPF32.subarray(policy >> 2,(policy >> 2)+hw+1));
     const ownership = Array.from(moduleInstance.HEAPF32.subarray(owner >> 2,(owner >> 2)+hw));
     const best = logits.map((v,loc)=>({loc,score:v})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);
-    const out = {value:vals,candidates:best,ownership,rulesFallback};
+    // Match KataGo's reported winrate, with half credit for a draw/no-result.
+    // Keep the normalized three-way distribution available to existing callers.
+    const whiteWinrate = vals[0] + 0.5 * vals[2];
+    const out = {value:vals, whiteWinrate, winrate:toPlay === 2 ? whiteWinrate : 1-whiteWinrate,
+      candidates:best, ownership, rulesFallback};
     return out;
   } finally {
     for (const ptr of [policy, value, owner]) moduleInstance._free(ptr);
@@ -58,19 +62,31 @@ const yieldToWorker = () => new Promise(resolve => setTimeout(resolve, 0));
 // Small, timed batches let a position change interrupt even a high-visit profile.
 async function searchStep(move, visits) {
   const pvCap = 24;
-  const counts = moduleInstance._malloc(8), rates = moduleInstance._malloc(8);
+  const counts = moduleInstance._malloc(8), rates = moduleInstance._malloc(8), leads = moduleInstance._malloc(8);
   const line = moduleInstance._malloc(4 * pvCap), length = moduleInstance._malloc(4);
   try {
-    const args = [move, visits, 80, counts, rates, line, pvCap, length];
+    const args = [move, visits, 80, counts, rates, line, pvCap, length, leads];
     const ok = await moduleInstance.ccall('kgeSearchStep', 'number', args.map(() => 'number'), args, {async:true});
     if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
     return {
       visits: moduleInstance.HEAP32[counts >> 2], rootVisits: moduleInstance.HEAP32[(counts >> 2) + 1],
       winrate: moduleInstance.HEAPF32[rates >> 2], rootWinrate: moduleInstance.HEAPF32[(rates >> 2) + 1],
+      scoreLead: moduleInstance.HEAPF32[leads >> 2], rootScoreLead: moduleInstance.HEAPF32[(leads >> 2) + 1],
       pv: Array.from(moduleInstance.HEAP32.subarray(line >> 2, (line >> 2) + moduleInstance.HEAP32[length >> 2])),
     };
   } finally {
-    [counts, rates, line, length].forEach(ptr => moduleInstance._free(ptr));
+    [counts, rates, leads, line, length].forEach(ptr => moduleInstance._free(ptr));
+  }
+}
+
+function rootMoveOrder() {
+  const cap = boardSize * boardSize + 1;
+  const out = moduleInstance._malloc(cap * 4);
+  try {
+    const n = moduleInstance._kgeRootOrder(out, cap);
+    return Array.from(moduleInstance.HEAP32.subarray(out >> 2, (out >> 2) + n), loc => loc < 0 ? cap-1 : loc);
+  } finally {
+    moduleInstance._free(out);
   }
 }
 
@@ -104,29 +120,44 @@ async function searchMoves({moves, toPlay, komi, rules, handicap, visits, maxSea
   return {...result, rulesFallback, best: result.pv[0] ?? -1, stopped: shouldStop()};
 }
 
-async function analyzeCandidates({moves, toPlay, komi, rules, handicap, candidateLocs, visits = 128, maxSearchTimeMs = 15000, continuous = false}, onUpdate, shouldStop) {
+async function analyzeCandidates({moves, toPlay, komi, rules, handicap, candidateLocs, visits = 128,
+  maxSearchTimeMs = 15000, continuous = false, includeRootUpdates = false}, onUpdate, shouldStop) {
   const candidates = new Map();
   const total = candidateLocs.length;
-  let round = 0, rulesFallback;
+  let round = 0, rulesFallback, rootSummary = {};
+  let activeLocs = candidateLocs.slice();
   if (total && !shouldStop()) {
     rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
+    const timeSlice = maxSearchTimeMs / (total + 1);
     do {
       round++;
-      for (const [index, loc] of candidateLocs.entries()) {
+      // Let the policy-guided root pick its own moves. Equal-budget probes
+      // below cannot bias its score, winrate or most-visited recommendation.
+      const principal = await deepen(ANY_MOVE, visits, timeSlice, shouldStop);
+      if (shouldStop()) break;
+      const rootOrder = rootMoveOrder();
+      if (continuous && includeRootUpdates) activeLocs = [...new Set([...rootOrder, ...candidateLocs])].slice(0, total);
+      for (const loc of candidates.keys()) if (!activeLocs.includes(loc)) candidates.delete(loc);
+      rootSummary = {rootVisits:principal.rootVisits, rootWinrate:principal.rootWinrate,
+        rootScoreLead:principal.rootScoreLead, rootBestLoc:rootOrder[0] ?? null, rootOrder, candidateLocs:activeLocs};
+      if (includeRootUpdates) onUpdate({type:'analysisRoot', round, ...rootSummary});
+      for (const [index, loc] of activeLocs.entries()) {
         if (shouldStop()) break;
         const move = loc === boardSize * boardSize ? -1 : loc;
         onUpdate({type:'analysisProgress', current:index+1, total, loc, round});
-        await deepen(move, visits, maxSearchTimeMs / total, shouldStop, snapshot => {
-          const {rootVisits, rootWinrate, ...stats} = snapshot;
-          const candidate = {loc, ...stats};
+        await deepen(move, visits, timeSlice, shouldStop, snapshot => {
+          const {visits, winrate, scoreLead, pv} = snapshot;
+          const candidate = {loc, visits, winrate, scoreLead, pv};
           candidates.set(loc, candidate);
-          onUpdate({type:'analysisCandidate', candidate, rootVisits, rootWinrate});
+          onUpdate({type:'analysisCandidate', candidate, ...rootSummary});
         });
       }
       if (!shouldStop()) onUpdate({type:'analysisRound', round});
     } while (continuous && !shouldStop());
   }
-  return {rulesFallback, candidates:[...candidates.values()].sort((a,b) => b.winrate - a.winrate), rounds:round, stopped:shouldStop()};
+  const order = [...new Set([...(rootSummary.rootOrder || []), ...activeLocs])];
+  return {rulesFallback, ...rootSummary, candidates:order.filter(loc => candidates.has(loc)).map(loc => candidates.get(loc)),
+    rounds:round, stopped:shouldStop()};
 }
 let requestQueue=Promise.resolve();
 self.onmessage=({data})=>{

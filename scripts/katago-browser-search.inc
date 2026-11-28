@@ -2,7 +2,10 @@
 // then JS can service stop messages without pthreads or shared-array buffers.
 namespace {
 using Tree = std::unique_ptr<SNode, decltype(&freeTree)>;
-Tree liveTree(nullptr, freeTree);
+// Keep policy-guided play separate from equal-budget probes of alternative
+// first moves. Forced visits must never vote for a root recommendation.
+Tree principalTree(nullptr, freeTree);
+Tree probeTree(nullptr, freeTree);
 int visitsSinceTrim = 0;
 constexpr int ANY_MOVE = -2;
 
@@ -11,12 +14,12 @@ int moveIndex(const SNode& node, int move) {
   return found == node.childMoves.end() ? -1 : static_cast<int>(found - node.childMoves.begin());
 }
 
-Tree takeContinuation(const RecordPosition& before, const RecordPosition& after) {
+Tree takeContinuation(Tree& tree, const RecordPosition& before, const RecordPosition& after) {
   Tree result(nullptr, freeTree);
-  if(!liveTree || before.history.rules != after.history.rules || before.handicap != after.handicap ||
+  if(!tree || before.history.rules != after.history.rules || before.handicap != after.handicap ||
      before.events.size() >= after.events.size() ||
      !std::equal(before.events.begin(), before.events.end(), after.events.begin())) return result;
-  SNode* node = liveTree.get();
+  SNode* node = tree.get();
   SNode** child = nullptr;
   Player player = before.history.presumedNextMovePla;
   for(size_t i = before.events.size(); i < after.events.size(); i++) {
@@ -60,7 +63,16 @@ size_t trimTree(SNode* node, int depth, int cutoff) {
 }  // namespace
 
 static void recordPositionChanged(const RecordPosition* before, const RecordPosition& after) {
-  liveTree = before ? takeContinuation(*before, after) : Tree(nullptr, freeTree);
+  Tree principal(nullptr, freeTree), probe(nullptr, freeTree);
+  if(before) {
+    principal = takeContinuation(principalTree, *before, after);
+    probe = takeContinuation(probeTree, *before, after);
+    // Below the forced first move both continuations were freely searched.
+    // Promote the deeper one and keep the two sets of samples independent.
+    if(probe && (!principal || probe->visits > principal->visits)) principal.swap(probe);
+  }
+  principalTree = std::move(principal);
+  probeTree = std::move(probe);
   visitsSinceTrim = 0;
 }
 
@@ -79,8 +91,12 @@ static int advancePuct(SNode* root, const Board& rootBoard, const BoardHistory& 
     std::vector<Player> players;
     std::vector<std::vector<SNode*>> paths;
     boards.reserve(batch); histories.reserve(batch);
-    auto backup = [](const std::vector<SNode*>& path, double utility) {
-      for(SNode* n: path) { n->valueSumWhite += utility; n->visits++; n->virtualLoss--; }
+    int settled = 0;
+    auto backup = [](const std::vector<SNode*>& path, double utility, double lead) {
+      for(SNode* n: path) {
+        n->valueSumWhite += utility; n->leadSumWhite += lead;
+        n->visits++; n->virtualLoss--;
+      }
     };
     for(int b = 0; b < batch; b++) {
       Board board = rootBoard;
@@ -100,7 +116,14 @@ static int advancePuct(SNode* root, const Board& rootBoard, const BoardHistory& 
         path.push_back(node);
       }
       if(hist.isGameFinished) {
-        backup(path, hist.winner == P_WHITE ? 1.0 : hist.winner == P_BLACK ? -1.0 : 0.0);
+        backup(path, hist.winner == P_WHITE ? 1.0 : hist.winner == P_BLACK ? -1.0 : 0.0,
+               hist.isNoResult ? 0.0 : hist.finalWhiteMinusBlackScore);
+        settled++;
+      } else if(node->virtualLoss > 1) {
+        // The leaf is already queued in this batch. Evaluate it once before
+        // descending further: repeated identical results add no search depth.
+        for(SNode* n: path) n->virtualLoss--;
+        break;
       } else {
         boards.push_back(std::move(board));
         histories.push_back(std::move(hist));
@@ -118,10 +141,10 @@ static int advancePuct(SNode* root, const Board& rootBoard, const BoardHistory& 
         SNode* leaf = paths[i].back();
         if(!leaf->expanded)
           expandNode(leaf, policies + i*(hw+1), boards[i], histories[i], players[i], topK);
-        backup(paths[i], whiteUtil(values[i*5], values[i*5+1], values[i*5+2]));
+        backup(paths[i], whiteUtil(values[i*5], values[i*5+1], values[i*5+2]), values[i*5+4]);
       }
     }
-    done += batch;
+    done += settled + count;
     if(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now() - start).count() >= maxTimeMs)
       break;
   }
@@ -129,51 +152,58 @@ static int advancePuct(SNode* root, const Board& rootBoard, const BoardHistory& 
 }
 
 extern "C" KATAEVAL_EXPORT int kgeSearchStep(int move, int visits, double maxTimeMs, int* visitsOut,
-                                             float* winrateOut, int* pvOut, int pvCap, int* pvLenOut) {
+                                             float* winrateOut, int* pvOut, int pvCap, int* pvLenOut,
+                                             float* leadOut) {
   try {
     if(!recordPosition || visits < 0 || pvCap < 1) throw std::runtime_error("Invalid analysis request");
-    if(!liveTree) liveTree.reset(new SNode());
+    Tree& tree = move == ANY_MOVE ? principalTree : probeTree;
+    if(!tree) tree.reset(new SNode());
     auto& board = recordPosition->board;
     auto& hist = recordPosition->history;
     Player player = hist.presumedNextMovePla;
     if(hist.isGameFinished) throw std::runtime_error("The game is finished");
     const int hw = gXLen * gYLen, topK = 32;
     std::vector<float> policies(KGE_MAX_BATCH*(hw+1)), values(KGE_MAX_BATCH*5);
-    if(!liveTree->expanded) {
+    if(!tree->expanded) {
       std::vector<const Board*> bp{&board};
       std::vector<const BoardHistory*> hp{&hist};
       std::vector<Player> players{player};
       evalBatch(bp, hp, players, policies.data(), values.data());
-      expandNode(liveTree.get(), policies.data(), board, hist, player, topK);
+      expandNode(tree.get(), policies.data(), board, hist, player, topK);
     }
     int index = -1;
     if(move != ANY_MOVE) {
       if(!hist.isLegal(board, recordLoc(move,true), player)) throw std::runtime_error("Illegal search candidate");
-      index = moveIndex(*liveTree, move);
+      index = moveIndex(*tree, move);
       if(index < 0) {
-        index = static_cast<int>(liveTree->children.size());
-        liveTree->childMoves.push_back(move);
-        liveTree->childPriors.push_back(0);
-        liveTree->children.push_back(nullptr);
+        index = static_cast<int>(tree->children.size());
+        tree->childMoves.push_back(move);
+        tree->childPriors.push_back(0);
+        tree->children.push_back(nullptr);
       }
     }
-    visitsSinceTrim += advancePuct(liveTree.get(), board, hist, player, index, visits, maxTimeMs,
+    visitsSinceTrim += advancePuct(tree.get(), board, hist, player, index, visits, maxTimeMs,
                                    topK, 1.1, policies.data(), values.data());
     // Limit materialized nodes during hours of pondering. Root and candidate
     // statistics stay cumulative; occasionally discard the least visited deep branches.
     if(visitsSinceTrim >= 16384) {
-      size_t size = trimTree(liveTree.get(), 0, 0);
-      for(int cutoff = 1; size > 65536; cutoff *= 2) size = trimTree(liveTree.get(), 0, cutoff);
+      for(SNode* retained: {principalTree.get(), probeTree.get()}) {
+        if(!retained) continue;
+        size_t size = trimTree(retained, 0, 0);
+        for(int cutoff = 1; size > 32768; cutoff *= 2) size = trimTree(retained, 0, cutoff);
+      }
       visitsSinceTrim = 0;
     }
-    const SNode* node = index < 0 ? liveTree.get() : liveTree->children[index];
-    const auto report = [player](const SNode* n, int& count, float& winrate) {
-      count = n ? n->visits : 0;
-      const double utility = count ? n->valueSumWhite / count : 0.0;
-      winrate = static_cast<float>((1.0 + (player == P_WHITE ? utility : -utility)) * 0.5);
+    const SNode* node = index < 0 ? tree.get() : tree->children[index];
+    const auto report = [&](const SNode* n, int slot) {
+      const int count = n ? n->visits : 0;
+      const double sign = player == P_WHITE ? 1.0 : -1.0;
+      visitsOut[slot] = count;
+      winrateOut[slot] = count ? static_cast<float>(0.5 + 0.5*sign*n->valueSumWhite/count) : 0.5f;
+      if(leadOut) leadOut[slot] = count ? static_cast<float>(sign*n->leadSumWhite/count) : 0.0f;
     };
-    report(node, visitsOut[0], winrateOut[0]);
-    report(liveTree.get(), visitsOut[1], winrateOut[1]);
+    report(node, 0);
+    report(principalTree.get(), 1);
     int length = 0;
     if(index >= 0 && node) pvOut[length++] = move;
     while(node && length < pvCap) {
@@ -185,8 +215,25 @@ extern "C" KATAEVAL_EXPORT int kgeSearchStep(int move, int visits, double maxTim
     *pvLenOut = length;
     return 1;
   } catch(const std::exception& e) {
-    liveTree.reset();  // A failed inference can leave virtual losses on an unfinished batch.
+    (move == ANY_MOVE ? principalTree : probeTree).reset();  // Drop unfinished virtual losses.
     gErr = e.what();
     return 0;
   }
+}
+
+// Return legal root moves in the recommendation order of free search. Untested
+// moves follow in prior order, which breaks visit ties deterministically.
+extern "C" KATAEVAL_EXPORT int kgeRootOrder(int* out, int cap) {
+  if(!principalTree || !principalTree->visits || !out || cap <= 0) return 0;
+  const SNode& root = *principalTree;
+  std::vector<int> order;
+  for(size_t i = 0; i < root.children.size(); i++) order.push_back(static_cast<int>(i));
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+    const int av = root.children[a] ? root.children[a]->visits : 0;
+    const int bv = root.children[b] ? root.children[b]->visits : 0;
+    return av != bv ? av > bv : root.childPriors[a] > root.childPriors[b];
+  });
+  int count = std::min(cap, static_cast<int>(order.size()));
+  for(int i = 0; i < count; i++) out[i] = root.childMoves[order[i]];
+  return count;
 }

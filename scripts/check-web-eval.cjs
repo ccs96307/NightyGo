@@ -79,33 +79,41 @@ async function check() {
     await evaluate(2);
     assert.equal(m.HEAP32[(board >> 2) + 10], 1);
     assert.ok(Number.isFinite(m.HEAPF32[(policy >> 2) + 11]), 'edited diagram kept old superko ban');
-    const counts = m._malloc(8), rates = m._malloc(8), pv = m._malloc(24 * 4), pvLength = m._malloc(4);
+    const counts = m._malloc(8), rates = m._malloc(8), leads = m._malloc(8), pv = m._malloc(24 * 4), pvLength = m._malloc(4);
     async function step(move, visits) {
-      const args = [move, visits, 10000, counts, rates, pv, 24, pvLength];
+      const args = [move, visits, 10000, counts, rates, pv, 24, pvLength, leads];
       const ok = await m.ccall('kgeSearchStep', 'number', args.map(() => 'number'), args, {async:true});
       assert.ok(ok, m.ccall('kgeError', 'string', [], []));
-      return {visits:m.HEAP32[counts >> 2], root:m.HEAP32[(counts >> 2)+1],
+      return {visits:m.HEAP32[counts >> 2], root:m.HEAP32[(counts >> 2)+1], winrate:m.HEAPF32[rates >> 2],
+        rootWinrate:m.HEAPF32[(rates >> 2)+1], scoreLead:m.HEAPF32[leads >> 2], rootScoreLead:m.HEAPF32[(leads >> 2)+1],
         pv:Array.from(m.HEAP32.subarray(pv >> 2, (pv >> 2) + m.HEAP32[pvLength >> 2]))};
     }
     select([], 1);
+    const balanced = await step(-2, 8);
+    assert.ok(balanced.winrate > 0.05 && balanced.winrate < 0.95, 'ordinary 9x9 position should be competitive');
+    assert.ok(Number.isFinite(balanced.scoreLead));
+    assert.ok(m._kgeRootOrder(board, 81) > 0);
+    assert.equal(m.HEAP32[board >> 2], balanced.pv[0], 'free search PV and recommendation disagree');
     // The same root survives repeated requests, including after stopping and resuming.
     await step(20,1);
     const first = await step(20,8), second = await step(20,8);
     assert.equal(first.visits, 9);
     assert.equal(second.visits, 17);
-    assert.equal(second.root, 17);
+    assert.equal(second.root, balanced.root);
     assert.equal(second.pv[0], 20);
     assert.ok(second.pv.length >= 2);
     const other = await step(60,2);
     assert.equal(other.visits, 2);
-    assert.equal(other.root, 19);
+    assert.equal(other.root, balanced.root);
+    assert.equal(other.rootWinrate, balanced.rootWinrate, 'forced alternatives changed the root winrate');
+    assert.equal(other.rootScoreLead, balanced.rootScoreLead, 'forced alternatives changed the root point lead');
     // Promote the played continuation and keep its real subtree (and reply).
     select([[1,20]], 2);
     const promoted = await step(-2,0);
     assert.equal(promoted.root, 17);
     assert.equal(promoted.pv[0], second.pv[1]);
     await step(promoted.pv[0],1);
-    assert.equal((await step(-2,0)).root, 18);
+    assert.equal((await step(-2,0)).root, 17);
     select([[1,20]], 2, 7.5);
     assert.equal((await step(-2,0)).root, 0, 'changed komi reused stale tree');
     await step(-2,1);
@@ -116,7 +124,16 @@ async function check() {
     assert.equal((await step(-2,0)).root, 0, 'changed handicap reused stale tree');
     select([[4,20],[6,0],[0,2]], 2);
     assert.equal((await step(-2,0)).root, 0, 'setup edit reused a played-move tree');
-    [counts, rates, pv, pvLength].forEach(ptr => m._free(ptr));
+    // Passing after a pass ends this sharp position. Both Q and backed-up
+    // point lead must use the player at the original root, for either colour.
+    for (const player of [1,2]) {
+      select([[3-player,-1]], player, 30);
+      const lastPass = await step(-1,8);
+      assert.equal(lastPass.winrate, player === 2 ? 1 : 0);
+      assert.equal(lastPass.scoreLead, player === 2 ? 30 : -30);
+      assert.deepEqual(lastPass.pv, [-1]);
+    }
+    [counts, rates, leads, pv, pvLength].forEach(ptr => m._free(ptr));
     [locations, operations, board].forEach(ptr => m._free(ptr));
     [guard, owner, value, policy].forEach(ptr => m._free(ptr));
     console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup, superko, retained visits, complete PV and subtree promotion');

@@ -21,7 +21,7 @@ source_file=cpp/kataeval/kataeval.cpp
 mkdir -p "$patch_dir/cpp/kataeval"
 git -C "$SOURCE_DIR" show "$KATAGO_REF:$source_file" > "$patch_dir/$source_file"
 known_revision=0
-for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch"; do
+for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch" "$ROOT/scripts/katago-browser-search-values.patch"; do
   if cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then known_revision=1; fi
   (cd "$patch_dir" && patch --batch --silent -p1 < "$patch")
 done

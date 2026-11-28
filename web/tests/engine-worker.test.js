@@ -17,11 +17,12 @@ function workerFixture() {
   vm.runInContext(source, context);
   vm.runInContext(`
     preparePosition = () => {};
+    rootMoveOrder = () => [20,10];
     const counts = new Map();
     searchStep = async (move, increment) => {
       const visits = (counts.get(move) || 0) + increment;
       counts.set(move, visits);
-      return {visits, winrate:0.8, pv:visits ? [move, 3] : [], rootVisits:visits, rootWinrate:0.7};
+      return {visits, scoreLead:2.5, winrate:0.8, pv:visits ? [move, 3] : [], rootVisits:counts.get(-2) || 0, rootScoreLead:6.5, rootWinrate:0.7};
     };
   `, context);
   return {
@@ -45,9 +46,10 @@ test('stop interrupts a CPU batch, and the next search continues real counts wit
   const worker = workerFixture();
   worker.post(request(1));
   await worker.tick();
+  await worker.tick();
   worker.post({type:'stopAnalysis', throughRequestId:1});
   worker.post({...request(2), continuous:false});
-  for (let i = 0; i < 4; i++) await worker.tick();
+  for (let i = 0; i < 6; i++) await worker.tick();
   await worker.done();
   const candidates = id => worker.messages.filter(m => m.requestId === id && m.type === 'analysisCandidate');
   assert.deepEqual(candidates(1).map(m => m.candidate.loc), [10]);
@@ -67,4 +69,19 @@ test('a cancellation arriving before dispatch also stops the queued request', as
   await worker.done();
   assert.equal(worker.messages.at(-1).result.stopped, true);
   assert.equal(worker.messages.filter(m => m.type === 'analysisCandidate').length, 0);
+});
+
+test('free search can recommend a move outside the policy shortlist and supplies point leads', async () => {
+  const worker = workerFixture();
+  worker.post({...request(7), candidateLocs:[10], includeRootUpdates:true});
+  for (let i=0; i<3; i++) await worker.tick();
+  worker.post({type:'stopAnalysis', throughRequestId:7});
+  await worker.tick();
+  await worker.done();
+  const root = worker.messages.find(row => row.type === 'analysisRoot');
+  assert.equal(root.rootBestLoc, 20);
+  assert.equal(root.rootScoreLead, 6.5);
+  const final = worker.messages.at(-1).result;
+  assert.deepEqual(Array.from(final.candidates, row => row.loc), [20]);
+  assert.equal(final.candidates[0].scoreLead, 2.5);
 });

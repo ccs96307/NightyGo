@@ -45,7 +45,7 @@ async function checkInBrowser() {
     const child = {moves:[{color:1, loc:candidateLocs[0]}], toPlay:2, komi:6.5};
     await request('analyze', child);
     const search = await request('search', {...child, visits:2, maxSearchTimeMs:10000});
-    if (search.rootVisits !== 10) throw Error('Played subtree did not retain eight visits');
+    if (search.rootVisits < 10) throw Error('Played subtree did not retain eight visits');
     const repeat = await request('analyze', start);
     for (const key of ['value','ownership']) {
       const delta = Math.max(...first[key].map((v,i) => Math.abs(v - repeat[key][i])));

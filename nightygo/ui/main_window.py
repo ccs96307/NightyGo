@@ -330,6 +330,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._qml_workspace.setSource(QtCore.QUrl.fromLocalFile(
             str(Path(__file__).resolve().parents[1] / "qml" / "BoardWorkspace.qml")
         ))
+        if self._qml_workspace.rootObject() is not None:
+            self._qml_workspace.rootObject().playRequested.connect(self._play_at)
         self._workspace_stack.addWidget(self._qml_workspace)
         central_widget = QtWidgets.QWidget(self)
         central_layout = QtWidgets.QVBoxLayout(central_widget)
@@ -1246,8 +1248,6 @@ class MainWindow(QtWidgets.QMainWindow):
             dialog,
         )
         preview_hint.setWordWrap(True)
-        source_hint = QtWidgets.QLabel(self._t("Five real Go-stone recordings from two board types."))
-        source_hint.setWordWrap(True)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
@@ -1260,7 +1260,6 @@ class MainWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addLayout(form)
         layout.addWidget(preview_hint)
-        layout.addWidget(source_hint)
         layout.addWidget(buttons)
 
         def apply_selection(*_args) -> None:

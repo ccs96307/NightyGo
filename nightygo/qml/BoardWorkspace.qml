@@ -2,6 +2,7 @@ import QtQuick
 
 Rectangle {
     id: root
+    signal playRequested(int x, int y)
     color: root.lightTheme ? "#e9eef3" : "#0b1018"
     gradient: Gradient {
         GradientStop { position: 0.0; color: uiTheme === "Mimi Mode" ? "#fff8f0" : root.lightTheme ? "#f4f7fa" : "#111c2a" }
@@ -181,7 +182,7 @@ Rectangle {
                 }
             }
             onExited: { root.hoverX = -1; root.hoverY = -1; board.requestPaint() }
-            onClicked: function(mouse) { const p = pointAt(mouse); if (p[0] >= 0 && root.controller) root.controller.play_at(p[0], p[1]) }
+            onClicked: function(mouse) { const p = pointAt(mouse); if (p[0] >= 0 && root.controller) root.playRequested(p[0], p[1]) }
         }
     }
     Text {

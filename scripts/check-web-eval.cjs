@@ -34,11 +34,13 @@ async function check() {
       }
     }
     const locations = m._malloc(64 * 4), operations = m._malloc(64 * 4), board = m._malloc(81 * 4);
-    function select(events, player, komi = 6.5) {
+    function select(events, player, komi = 6.5, rules = '', handicap = 0) {
       m.HEAP32.set(events.map(e => e[1]), locations >> 2);
       m.HEAP32.set(events.map(e => e[0]), operations >> 2);
-      const ok = m._kgeSetPosition(locations, operations, events.length, player, komi);
+      const ok = m.ccall('kgeSetPosition', 'number', [...Array(5).fill('number'),'string','number'],
+        [locations, operations, events.length, player, komi, rules, handicap]);
       assert.ok(ok, m.ccall('kgeError', 'string', [], []));
+      return ok;
     }
     async function evaluate(player) {
       const args = [0, 0, -1, player, 6.5, board, policy, value, owner];
@@ -58,6 +60,19 @@ async function check() {
     select([...capture, [2,-1], [0,2]], 2);
     await evaluate(2);
     assert.equal(m.HEAPF32[(policy >> 2) + 11], -Infinity, 'older ko history was forgotten');
+
+    // PL changes the side to move without erasing earlier ko hashes. Japanese
+    // and Chinese simple ko permit the delayed recapture. Under positional or
+    // situational superko the initial board would recur with Black to move.
+    for (const [rules, legal] of [['Japanese',true],['Chinese',true],['AGA',false],
+      ['New Zealand',false],['Tromp-Taylor',false],['Chinese-OGS',false]]) {
+      assert.equal(select([...capture, [2,-1], [0,2]], 2, 6.5, rules), 1);
+      await evaluate(2);
+      assert.equal(Number.isFinite(m.HEAPF32[(policy >> 2) + 11]), legal, rules);
+    }
+    assert.equal(select([...capture,[2,-1],[0,2]], 2, 6.5, 'Club rules unknown'), 2);
+    await evaluate(2);
+    assert.equal(m.HEAPF32[(policy >> 2) + 11], -Infinity, 'unknown RU failed default superko');
 
     // A mid-game AE/AW setup starts a new diagram, freeing this very same capture.
     select([...capture, [3,10], [5,10], [4,10], [6,0], [0,2]], 2);
@@ -93,6 +108,12 @@ async function check() {
     assert.equal((await step(-2,0)).root, 18);
     select([[1,20]], 2, 7.5);
     assert.equal((await step(-2,0)).root, 0, 'changed komi reused stale tree');
+    await step(-2,1);
+    select([[1,20]], 2, 7.5, 'Japanese');
+    assert.equal((await step(-2,0)).root, 0, 'changed rules reused stale tree');
+    await step(-2,1);
+    select([[1,20]], 2, 7.5, 'Japanese', 2);
+    assert.equal((await step(-2,0)).root, 0, 'changed handicap reused stale tree');
     select([[4,20],[6,0],[0,2]], 2);
     assert.equal((await step(-2,0)).root, 0, 'setup edit reused a played-move tree');
     [counts, rates, pv, pvLength].forEach(ptr => m._free(ptr));

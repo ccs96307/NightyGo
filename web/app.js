@@ -213,10 +213,11 @@ function terminateEngineWorker() {
   clearPositionAnalysis();
   refreshAnalysisButton();
 }
+let notifiedRulesRoot = null, notifiedRulesName = '';
 function engineRequest(type, payload = {}, onAnalysisUpdate) {
   return new Promise((resolve, reject) => {
     if (!engineWorker) engineWorker = new Worker(new URL('./engine-worker.js', import.meta.url));
-    const worker = engineWorker;
+    const worker = engineWorker, requestedRoot = root;
     const requestId = ++engineRequestId;
     const cleanup = () => {
       worker.removeEventListener('message', onMessage);
@@ -239,14 +240,26 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
       }
       cleanup();
       if (data.type === 'error') reject(Error(data.message));
-      else resolve(data.result);
+      else {
+        const name = data.result?.rulesFallback;
+        if (name && root === requestedRoot && (notifiedRulesRoot !== root || notifiedRulesName !== name)) {
+          notifiedRulesRoot = root;
+          notifiedRulesName = name;
+          toast(tr('unknownAiRules', {rules:name}));
+        }
+        resolve(data.result);
+      }
     };
     engineRequestCancels.set(requestId, () => fail(Error('KataGo engine request was cancelled')));
     worker.addEventListener('message', onMessage);
     worker.addEventListener('error', onError);
     worker.addEventListener('messageerror', onMessageError);
     try {
-      worker.postMessage({type, requestId, ...payload}, payload.bytes ? [payload.bytes] : []);
+      const metadata = type === 'load' ? {} : {
+        rules: requestedRoot?.props.RU?.[0] || '',
+        handicap: Number(requestedRoot?.props.HA?.[0]) || 0,
+      };
+      worker.postMessage({type, requestId, ...metadata, ...payload}, payload.bytes ? [payload.bytes] : []);
     } catch (error) { fail(error); }
   });
 }
@@ -380,7 +393,8 @@ async function loadSelectedModel({automatic=false,id=$('#model-select').value}={
     activeModelId=id;localStorage.setItem('ng.last-model-id',id);engineBoardSize=boardSize();engineReady=true;modelBackendGpu=loaded.gpu;modelVersion=loaded.version;analyzedNode=null;analyzedBoard=null;ownershipMap=null;showAiOwnership=false;updateOverlayToggles();refreshGpuLanguage();$('#engine-message').textContent=tr(loaded.gpu?'modelLoadedGpu':'modelLoadedCpu',{version:loaded.version});$('#analyze-position').disabled=false;$('#play-ai').disabled=false;$('#review-game').disabled=false;refreshAiSetup();$('#model-dialog').close();finishModelProgress();await new Promise(resolve=>setTimeout(resolve,350));if(!automatic)toast(tr('modelLoaded'));
   }finally{const dialog=$('#model-loading-dialog');if(dialog.open)dialog.close();dialog.classList.remove('background-load');modelProgressMode=null}
 }
-function legalCandidates(candidates){return candidates.filter(c=>{if(c.loc===boardSize()*boardSize())return true;const x=c.loc%boardSize(),y=Math.floor(c.loc/boardSize());if(board[y]?.[x])return false;try{const ko=last&&!last.pass&&positionHistory.length>1?positionHistory.at(-2):null;applyMove(board,toPlay,x,y,true,ko);return true}catch{return false}}).slice(0,8)}
+// The native rule-specific legality mask already includes ko, superko, suicide and pass.
+function legalCandidates(candidates) { return candidates.slice(0, 8); }
 function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRST'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
 function updateCandidateVisitSummary(){const completed=candidateAnalysis.filter(candidate=>candidate.winrate!==null);const visits=completed.reduce((sum,candidate)=>sum+candidate.visits,0);$('#visits').textContent=completed.length?tr('candidateSearchSummary',{candidates:completed.length,visits,rounds:candidateAnalysisRounds}):candidateAnalysis.length?`0 / ${candidateAnalysis.length}`:tr('neuralInference')}
 function updateBoardCandidateCallout() {
@@ -570,6 +584,11 @@ const AI_UI_I18N={
   ko:{analyzePosition:'국면 분석',playAiMove:'AI 착수',movePanel:'드래그하여 패널 이동',loadingModel:'모델 로딩 중',loadingModelHint:'대형 모델은 초기화에 시간이 걸릴 수 있습니다. 이 페이지를 열어 두세요.',initializingEngine:'추론 엔진 초기화 중…',loadingNetwork:'신경망 로딩 중…',modelLoaded:'KataGo 모델을 불러왔습니다',modelLoadedGpu:'KataGo v{version}을 불러왔습니다. WebGPU로 로컬 추론합니다.',modelLoadedCpu:'KataGo v{version}을 불러왔습니다. CPU를 사용하므로 분석이 느릴 수 있습니다.',modelImportExtension:'KataGo .bin.gz 네트워크 파일을 선택하세요',invalidModelFile:'올바른 gzip 모델 파일이 아닙니다',modelSavedLocal:'모델을 이 브라우저에 저장했습니다',neuralInference:'신경망 추론',scoreLeadWhite:'백 집 차 {score}',aiSearchSummary:'AI 탐색 {visits}회 · {winrate}%',loadModelFirst:'먼저 KataGo 모델을 불러오세요',reviewProgress:'전체 복기 중: {current}/{total}',unsupportedSetup:'바둑판 편집과 백돌 초기 배치는 아직 지원하지 않습니다. 일반 대국과 표준 흑 돌가리기는 분석할 수 있습니다.',unsupportedHandicap:'표준 두 점 이상 접바둑을 지원합니다.',boardSizeChanged:'바둑판 크기가 바뀌었습니다. 모델을 다시 불러오세요.',positionChanged:'국면이 바뀌었습니다. 다시 분석하세요.'}
 };
 for(const [locale,values] of Object.entries(AI_UI_I18N))Object.assign(I18N[locale],values);
+Object.assign(I18N['zh-Hant'], {unknownAiRules:'無法辨識棋譜規則「{rules}」。AI 使用預設的面積計分與全局同形禁著。'});
+Object.assign(I18N['zh-Hans'], {unknownAiRules:'无法识别棋谱规则“{rules}”。AI 使用默认的面积计分与全局同形禁着。'});
+Object.assign(I18N.en, {unknownAiRules:'Unrecognized SGF rules “{rules}”. AI uses area scoring and positional superko.'});
+Object.assign(I18N.ja, {unknownAiRules:'棋譜のルール「{rules}」を認識できません。AIは面積計算と盤面同形反復禁止で解析します。'});
+Object.assign(I18N.ko, {unknownAiRules:'기보의 규칙 “{rules}”을 인식할 수 없습니다. AI는 면적 계산과 전체 동형 반복 금지를 적용합니다.'});
 Object.assign(I18N['zh-Hant'],{candidateWinrates:'候選手 · 多輪搜尋勝率',modelStorageNote:'模型會下載並安裝到 NightyGo 本機模型庫，之後開啟頁面會自動找到。',modelLicense:'模型授權條款',downloadingModel:'正在下載模型',savingModel:'正在儲存模型',savingModelLocally:'正在寫入瀏覽器本機儲存…',modelStorageInsufficient:'本機儲存空間不足，請清出空間或改用較小模型。',modelDownloadLengthMismatch:'模型下載資料長度不完整，請重新下載。',candidateSearchProgress:'候選手 {current}/{total}：正在搜尋 {move}…',candidateSearchSummary:'搜尋 {candidates} 個候選手 · 共 {visits} 次',candidateVisits:'{visits} 次',searching:'搜尋中…',downloadStarting:'正在連線至模型來源…',downloadProgress:'已下載 {loaded} / {total} MB',downloadedSize:'已下載 {loaded} MB',downloadCorsError:'無法下載模型：請確認網路連線後再試。',modelInstalled:'模型已安裝並自動載入'});
 Object.assign(I18N['zh-Hans'],{candidateWinrates:'候选手 · 多轮搜索胜率',modelStorageNote:'模型会下载并安装到 NightyGo 本地模型库，之后打开页面会自动找到。',modelLicense:'模型许可条款',downloadingModel:'正在下载模型',savingModel:'正在保存模型',savingModelLocally:'正在写入浏览器本地存储…',modelStorageInsufficient:'本地存储空间不足，请清理空间或改用更小的模型。',modelDownloadLengthMismatch:'模型下载长度不完整，请重新下载。',candidateSearchProgress:'候选手 {current}/{total}：正在搜索 {move}…',candidateSearchSummary:'搜索 {candidates} 个候选手 · 共 {visits} 次',candidateVisits:'{visits} 次',searching:'搜索中…',downloadStarting:'正在连接模型来源…',downloadProgress:'已下载 {loaded} / {total} MB',downloadedSize:'已下载 {loaded} MB',downloadCorsError:'无法下载模型：请确认网络连接后重试。',modelInstalled:'模型已安装并自动加载'});
 Object.assign(I18N.en,{candidateWinrates:'Candidate moves · searched win rate',modelStorageNote:'Models install in NightyGo’s local model library and are detected automatically next time.',modelLicense:'Network model license',downloadingModel:'Downloading model',savingModel:'Saving model',savingModelLocally:'Writing to this browser’s storage…',modelStorageInsufficient:'Not enough browser storage is available. Free up space or choose a smaller model.',modelDownloadLengthMismatch:'The downloaded model is incomplete. Please download it again.',candidateSearchProgress:'Searching candidate {current}/{total}: {move}…',candidateSearchSummary:'Searched {candidates} candidate moves · {visits} visits total',candidateVisits:'{visits} visits',searching:'Searching…',downloadStarting:'Connecting to model host…',downloadProgress:'Downloaded {loaded} / {total} MB',downloadedSize:'Downloaded {loaded} MB',downloadCorsError:'Could not download the model. Check your connection and try again.',modelInstalled:'Model installed and loaded'});

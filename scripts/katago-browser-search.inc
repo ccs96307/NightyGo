@@ -13,7 +13,7 @@ int moveIndex(const SNode& node, int move) {
 
 Tree takeContinuation(const RecordPosition& before, const RecordPosition& after) {
   Tree result(nullptr, freeTree);
-  if(!liveTree || before.history.rules.komi != after.history.rules.komi ||
+  if(!liveTree || before.history.rules != after.history.rules || before.handicap != after.handicap ||
      before.events.size() >= after.events.size() ||
      !std::equal(before.events.begin(), before.events.end(), after.events.begin())) return result;
   SNode* node = liveTree.get();

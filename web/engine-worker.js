@@ -3,7 +3,7 @@ importScripts('assets/engine/kataeval.js');
 let moduleInstance, boardSize = 19;
 let lastStoppedAnalysis = 0;
 let latestRequestId = 0;
-function preparePosition(moves, toPlay, komi) {
+function preparePosition(moves, toPlay, komi, rules = '', handicap = 0) {
   const bytes = Math.max(1, moves.length) * 4;
   const locations = moduleInstance._malloc(bytes), operations = moduleInstance._malloc(bytes);
   try {
@@ -11,9 +11,10 @@ function preparePosition(moves, toPlay, komi) {
       moduleInstance.HEAP32[(locations >> 2) + i] = event.loc;
       moduleInstance.HEAP32[(operations >> 2) + i] = event.op ?? event.color;
     });
-    const ok = moduleInstance.ccall('kgeSetPosition', 'number', Array(5).fill('number'),
-      [locations, operations, moves.length, toPlay, komi]);
+    const ok = moduleInstance.ccall('kgeSetPosition', 'number', [...Array(5).fill('number'), 'string', 'number'],
+      [locations, operations, moves.length, toPlay, komi, rules, handicap]);
     if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+    return ok === 2 ? rules : '';
   } finally {
     moduleInstance._free(locations);
     moduleInstance._free(operations);
@@ -28,8 +29,8 @@ async function load({bytes, size}, onProgress = () => {}) {
   if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
   return {version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
 }
-async function evaluateMoves(moves,toPlay,komi) {
-  preparePosition(moves, toPlay, komi);
+async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
+  const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
   const hw = boardSize * boardSize;
   const policy = moduleInstance._malloc((hw + 1) * 4), value = moduleInstance._malloc(5 * 4), owner = moduleInstance._malloc(hw * 4);
   try {
@@ -44,7 +45,7 @@ async function evaluateMoves(moves,toPlay,komi) {
     const logits = Array.from(moduleInstance.HEAPF32.subarray(policy >> 2,(policy >> 2)+hw+1));
     const ownership = Array.from(moduleInstance.HEAPF32.subarray(owner >> 2,(owner >> 2)+hw));
     const best = logits.map((v,loc)=>({loc,score:v})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);
-    const out = {value:vals,candidates:best,ownership};
+    const out = {value:vals,candidates:best,ownership,rulesFallback};
     return out;
   } finally {
     for (const ptr of [policy, value, owner]) moduleInstance._free(ptr);
@@ -97,18 +98,18 @@ async function deepen(move, budget, milliseconds, shouldStop, onSample) {
   return snapshot;
 }
 
-async function searchMoves({moves, toPlay, komi, visits, maxSearchTimeMs = 15000}, shouldStop = () => false) {
-  preparePosition(moves, toPlay, komi);
+async function searchMoves({moves, toPlay, komi, rules, handicap, visits, maxSearchTimeMs = 15000}, shouldStop = () => false) {
+  const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
   const result = await deepen(ANY_MOVE, visits, maxSearchTimeMs, shouldStop);
-  return {...result, best: result.pv[0] ?? -1, stopped: shouldStop()};
+  return {...result, rulesFallback, best: result.pv[0] ?? -1, stopped: shouldStop()};
 }
 
-async function analyzeCandidates({moves, toPlay, komi, candidateLocs, visits = 128, maxSearchTimeMs = 15000, continuous = false}, onUpdate, shouldStop) {
+async function analyzeCandidates({moves, toPlay, komi, rules, handicap, candidateLocs, visits = 128, maxSearchTimeMs = 15000, continuous = false}, onUpdate, shouldStop) {
   const candidates = new Map();
   const total = candidateLocs.length;
-  let round = 0;
+  let round = 0, rulesFallback;
   if (total && !shouldStop()) {
-    preparePosition(moves, toPlay, komi);
+    rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
     do {
       round++;
       for (const [index, loc] of candidateLocs.entries()) {
@@ -125,7 +126,7 @@ async function analyzeCandidates({moves, toPlay, komi, candidateLocs, visits = 1
       if (!shouldStop()) onUpdate({type:'analysisRound', round});
     } while (continuous && !shouldStop());
   }
-  return {candidates:[...candidates.values()].sort((a,b) => b.winrate - a.winrate), rounds:round, stopped:shouldStop()};
+  return {rulesFallback, candidates:[...candidates.values()].sort((a,b) => b.winrate - a.winrate), rounds:round, stopped:shouldStop()};
 }
 let requestQueue=Promise.resolve();
 self.onmessage=({data})=>{
@@ -140,7 +141,7 @@ self.onmessage=({data})=>{
     try{
       let result;
       if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
-      else if(data.type==='analyze')result=await evaluateMoves(data.moves,data.toPlay,data.komi);
+      else if(data.type==='analyze')result=await evaluateMoves(data);
       else if(data.type==='analyzeCandidates')result=await analyzeCandidates(data, message => self.postMessage({requestId:data.requestId, ...message}), () => data.requestId <= lastStoppedAnalysis);
       else if(data.type==='search')result=await searchMoves(data, () => data.requestId <= lastStoppedAnalysis);
       else throw new Error(`Unknown worker request: ${data.type}`);

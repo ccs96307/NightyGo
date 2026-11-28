@@ -12,13 +12,26 @@ if [[ ! -f "$SOURCE_DIR/scripts/build-eval.sh" ]]; then
   git clone --filter=blob:none https://github.com/saigo-online/katago-webgpu.git "$SOURCE_DIR"
 fi
 git -C "$SOURCE_DIR" checkout --detach "$KATAGO_REF"
-# Both the live page and checked-in engine use this fix for the direct eval ABI.
+# Later patches edit some of the same lines as earlier ones. Construct them
+# from the pinned file on each build, accepting only known source revisions
+# before copying the result back into the engine checkout.
+patch_dir="$(mktemp -d)"
+trap 'rm -rf "$patch_dir"' EXIT
+source_file=cpp/kataeval/kataeval.cpp
+mkdir -p "$patch_dir/cpp/kataeval"
+git -C "$SOURCE_DIR" show "$KATAGO_REF:$source_file" > "$patch_dir/$source_file"
+known_revision=0
 for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch"; do
-  if ! git -C "$SOURCE_DIR" apply --reverse --check "$patch" 2>/dev/null; then
-    git -C "$SOURCE_DIR" apply --check "$patch"
-    git -C "$SOURCE_DIR" apply "$patch"
-  fi
+  if cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then known_revision=1; fi
+  (cd "$patch_dir" && patch --batch --silent -p1 < "$patch")
 done
+if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
+  if [[ "$known_revision" != 1 ]]; then
+    echo "KataGo source has local edits in $source_file; use a clean KATAGO_WEBGPU_DIR." >&2
+    exit 2
+  fi
+  cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
+fi
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
 # Match the 2–25 board sizes accepted by the SGF editor.

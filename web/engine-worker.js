@@ -1,18 +1,23 @@
 /* KataGo WASM runs off the UI thread. Model bytes are sent by the page and never uploaded. */
 importScripts('assets/engine/kataeval.js');
-let moduleInstance, boardSize = 19, moveLocPtr, moveColorPtr;
+let moduleInstance, boardSize = 19;
 let lastStoppedAnalysis = 0;
 let latestRequestId = 0;
 function preparePosition(moves, toPlay, komi) {
-  if (moveLocPtr) moduleInstance._free(moveLocPtr);
-  if (moveColorPtr) moduleInstance._free(moveColorPtr);
-  const max = Math.max(1, moves.length);
-  moveLocPtr = moduleInstance._malloc(max * 4); moveColorPtr = moduleInstance._malloc(max * 4);
-  const locs = moveLocPtr >> 2, cols = moveColorPtr >> 2;
-  moves.forEach((m, i) => { moduleInstance.HEAP32[locs + i] = m.loc; moduleInstance.HEAP32[cols + i] = m.op ?? m.color; });
-  const ok = moduleInstance.ccall('kgeSetPosition', 'number', Array(5).fill('number'),
-    [moveLocPtr, moveColorPtr, moves.length, toPlay, komi]);
-  if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+  const bytes = Math.max(1, moves.length) * 4;
+  const locations = moduleInstance._malloc(bytes), operations = moduleInstance._malloc(bytes);
+  try {
+    moves.forEach((event, i) => {
+      moduleInstance.HEAP32[(locations >> 2) + i] = event.loc;
+      moduleInstance.HEAP32[(operations >> 2) + i] = event.op ?? event.color;
+    });
+    const ok = moduleInstance.ccall('kgeSetPosition', 'number', Array(5).fill('number'),
+      [locations, operations, moves.length, toPlay, komi]);
+    if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+  } finally {
+    moduleInstance._free(locations);
+    moduleInstance._free(operations);
+  }
 }
 async function load({bytes, size}, onProgress = () => {}) {
   boardSize = size;

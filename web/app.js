@@ -413,7 +413,13 @@ function renderCandidates() {
       }
       row.onclick = () => {
         const latest = candidateAnalysis.find(item => item.loc === Number(row.dataset.candidateLoc));
-        if (latest?.winrate != null) openVariation(latest);
+        if (latest?.winrate == null) return;
+        openVariation(latest);
+        const canvas = $('#go-board');
+        const rect = canvas.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > innerHeight || (innerWidth < 760 && rect.top < -48)) {
+          canvas.scrollIntoView({block:'start'});
+        }
       };
       row.onkeydown = event => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
@@ -1108,7 +1114,7 @@ function drawBoard() {
   const size = boardSize();
   const pad = width * 0.063;
   const step = (width - pad * 2) / (size - 1);
-  const elapsed = performance.now() / 1000 - skyStartedAt;
+  const elapsed = prefs.motion === 'off' ? 0 : performance.now() / 1000 - skyStartedAt;
   if (prefs.board === 'wood') {
     const background = ctx.createLinearGradient(0, 0, width, height);
     background.addColorStop(0, '#e8c887');

@@ -370,7 +370,10 @@ class MainWindow(QtWidgets.QMainWindow):
             str(Path(__file__).resolve().parents[1] / "qml" / "BoardWorkspace.qml")
         ))
         if self._qml_workspace.rootObject() is not None:
-            self._qml_workspace.rootObject().playRequested.connect(self._play_at)
+            quick_board = self._qml_workspace.rootObject()
+            quick_board.playRequested.connect(self._play_at)
+            quick_board.candidateRequested.connect(self._preview_candidate)
+            self._board.candidatesChanged.connect(lambda points: quick_board.setProperty("candidates", points))
         self._workspace_stack.addWidget(self._qml_workspace)
         central_widget = QtWidgets.QWidget(self)
         central_layout = QtWidgets.QVBoxLayout(central_widget)

@@ -3,6 +3,9 @@ import QtQuick
 Rectangle {
     id: root
     signal playRequested(int x, int y)
+    signal candidateRequested(string vertex)
+    property var candidates: []
+    onCandidatesChanged: board.requestPaint()
     color: root.lightTheme ? "#e9eef3" : "#0b1018"
     gradient: Gradient {
         GradientStop { position: 0.0; color: uiTheme === "Mimi Mode" ? "#fff8f0" : root.lightTheme ? "#f4f7fa" : "#111c2a" }
@@ -166,6 +169,18 @@ Rectangle {
             ctx.font = "bold " + Math.max(9, step * 0.4) + "px sans-serif"
             ctx.textAlign = "center"
             ctx.textBaseline = "middle"
+            if (!root.previewRows.length) for (const candidate of root.candidates) {
+                const cx = margin + candidate[0] * step, cy = margin + candidate[1] * step
+                ctx.fillStyle = "#17344a"
+                ctx.strokeStyle = "#98e4d6"
+                ctx.lineWidth = Math.max(1, step * .05)
+                ctx.beginPath(); ctx.arc(cx, cy, step * .37, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+                ctx.fillStyle = "#ffffff"
+                ctx.font = "bold " + Math.round(step * .45) + "px sans-serif"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText(String(candidate[2]), cx, cy)
+            }
             for (const marker of root.ruleMarkers) {
                 const cx = margin + (marker[0] % root.boardSize) * step
                 const cy = margin + Math.floor(marker[0] / root.boardSize) * step
@@ -200,7 +215,13 @@ Rectangle {
                 }
             }
             onExited: { root.hoverX = -1; root.hoverY = -1; board.requestPaint() }
-            onClicked: function(mouse) { const p = pointAt(mouse); if (p[0] >= 0 && root.controller) root.playRequested(p[0], p[1]) }
+            onClicked: function(mouse) {
+                const p = pointAt(mouse)
+                if (p[0] < 0 || !root.controller) return
+                const candidate = root.candidates.find(c => c[0] === p[0] && c[1] === p[1])
+                if (candidate) root.candidateRequested(candidate[3])
+                else root.playRequested(p[0], p[1])
+            }
         }
     }
     Text {

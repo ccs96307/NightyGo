@@ -14,6 +14,7 @@ class BoardWidget(QtWidgets.QWidget):
     """Draw a Go board and emit clicked intersections."""
 
     point_clicked = QtCore.Signal(int, int)
+    candidatesChanged = QtCore.Signal(list)
     candidateClicked = QtCore.Signal(str)
     markupRequested = QtCore.Signal(int, int, str)
 
@@ -201,8 +202,10 @@ class BoardWidget(QtWidgets.QWidget):
                 continue
             if 0 <= x < board_size and 0 <= y < board_size:
                 points.append((x, y, rank))
-        self._analysis_points = tuple(points)
-        self.update()
+        if self._analysis_points != tuple(points):
+            self._analysis_points = tuple(points)
+            self.candidatesChanged.emit([[x, y, rank + 1, vertices[rank]] for x, y, rank in points])
+            self.update()
 
     def set_ownership(self, values: tuple[float, ...] | list[float], board_size: int) -> None:
         """Display KataGo ownership as a subtle heat map beneath stones."""

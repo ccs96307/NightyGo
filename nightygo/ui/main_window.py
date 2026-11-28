@@ -27,6 +27,7 @@ from nightygo.scoring import RuleEstimator, board_markers
 from nightygo.sgf_session import SgfGameSession
 from nightygo.ui.analysis_graph import AnalysisGraph
 from nightygo.ui.board_widget import BoardWidget
+from nightygo.ui.candidate_hint import CandidateHint
 from nightygo.ui.dock_title_bar import DockTitleBar
 from nightygo.ui.game_tree_view import GameTreeView
 from nightygo.ui.theme import apply_application_theme
@@ -69,7 +70,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._engine.positionFailed.connect(self._position_sync_failed)
         self._engine.outputReceived.connect(self._engine_output_received)
-        self._engine.analysisUpdated.connect(self._analysis_updated)
+        self._engine.candidatesUpdated.connect(self._analysis_updated)
         self._engine.rootInfoUpdated.connect(self._root_info_updated)
         self._engine.ownershipUpdated.connect(self._ownership_updated)
         self._engine.responseReceived.connect(self._engine_response_received)
@@ -136,6 +137,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_summary = QtWidgets.QLabel("No analysis available")
         self._analysis_summary.setWordWrap(True)
         self._candidate_list = QtWidgets.QListWidget()
+        self._candidate_list.setToolTip(self._t("Candidate colors show expected point loss. The cyan ring marks the engine’s top move."))
         self._candidate_list.itemClicked.connect(lambda item: self._preview_candidate(item.data(QtCore.Qt.ItemDataRole.UserRole)))
         self._board.candidateClicked.connect(self._preview_candidate)
         self._pv: VariationPreview | None = None
@@ -462,6 +464,7 @@ class MainWindow(QtWidgets.QMainWindow):
             title_bar = dock.titleBarWidget()
             if isinstance(title_bar, DockTitleBar):
                 title_bar.set_language(self._language)
+        self._candidate_list.setToolTip(self._t("Candidate colors show expected point loss. The cyan ring marks the engine’s top move."))
         self._refresh_collection_selector()
         self._refresh_estimate()
         self._game_tree.set_language(self._language)
@@ -482,8 +485,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._toolbar_status.setText(self._t("{color} to play", color=color))
         self._populate_variations(self._variations.currentIndex())
         if self._analysis_data:
-            for candidate in tuple(self._analysis_data.values()):
-                self._analysis_updated(candidate)
+            self._analysis_updated(tuple(self._analysis_data.values()))
         if self._last_root_metrics is not None:
             self._set_root_summary(*self._last_root_metrics)
         elif not self._review_results:
@@ -935,7 +937,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_dock.raise_()
         self._pv_panel.show()
         self._board.previewing_variation = True
-        self._board.set_analysis_moves([], self.game.size)
+        self._board.set_candidate_hints([])
         self._board.set_markup({})
         self._board.set_ownership((), 0)
         self._score_summary.hide()
@@ -975,15 +977,28 @@ class MainWindow(QtWidgets.QMainWindow):
         if quick is not None:
             quick.setProperty("previewRows", [])
         self._refresh_estimate()
-        self._board.set_analysis_moves([
-            self._candidate_list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)
-            for i in range(min(8, self._candidate_list.count()))
-        ], self.game.size)
+        self._refresh_candidate_hints()
 
-    def _analysis_updated(self, move: AnalysisMove) -> None:
+    def _refresh_candidate_hints(self) -> None:
+        if self._pv or self._reviewing:
+            return
+        root_score = self._last_root_metrics[1] if self._last_root_metrics else None
+        if self.game.to_play == WHITE and root_score is not None:
+            root_score = -root_score  # Stored aggregate is always from Black's perspective.
+        color = "B" if self.game.to_play == BLACK else "W"
+        child_points = {v for child in self._controller.current_node.children for v in child.values(color)}
+        hints = []
+        for index in range(min(8, self._candidate_list.count())):
+            vertex = self._candidate_list.item(index).data(QtCore.Qt.ItemDataRole.UserRole)
+            hint = CandidateHint.for_move(self._analysis_data[vertex], self.game.size, root_score, child_points)
+            if hint:
+                hints.append(hint)
+        self._board.set_candidate_hints(hints)
+
+    def _analysis_updated(self, moves: tuple[AnalysisMove, ...]) -> None:
         if self._analysis_restart_pending or not (self._reviewing or self._analysis_requested):
             return
-        self._analysis_data[move.vertex] = move
+        self._analysis_data = {move.vertex: move for move in moves}
         ordered = sorted(
             self._analysis_data.values(),
             key=lambda candidate: (
@@ -1027,12 +1042,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._analysis_summary.setText(
                 self._t("Top move {vertex} · {winrate} · {score} · {visits} visits", vertex=best.vertex, winrate=winrate, score=score, visits=f"{best.visits:,}")
             )
-        if self._pv or self._reviewing:
-            return
-        self._board.set_analysis_moves(
-            [candidate.vertex for candidate in ordered[:8]],
-            self.game.size,
-        )
+        self._refresh_candidate_hints()
 
     def _root_info_updated(self, root: AnalysisRoot) -> None:
         if self._analysis_restart_pending or not (self._reviewing or self._analysis_requested):
@@ -1049,6 +1059,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if perspective == WHITE and score is not None:
             score = -score
         self._last_root_metrics = (black_winrate, score, root.visits)
+        self._refresh_candidate_hints()
         self._set_root_summary(*self._last_root_metrics)
 
         if self._reviewing and self._review_index < len(self._review_positions):
@@ -1075,7 +1086,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _start_game_review(self) -> None:
         self._close_preview()
-        self._board.set_analysis_moves([], self.game.size)
+        self._board.set_candidate_hints([])
         self._analysis_dock.show()
         if not self._settings.value("engine_program", ""):
             self._review_requested = False
@@ -1658,7 +1669,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._last_root_metrics = None
         self._candidate_list.clear()
         self._analysis_summary.setText(self._t("Analysis not available for this move"))
-        self._board.set_analysis_moves([], self.game.size)
+        self._board.set_candidate_hints([])
         self._latest_ownership = ()
         self._board.set_ownership((), 0)
         self._board.set_markup(self._controller.current_node.properties)

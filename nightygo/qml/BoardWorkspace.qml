@@ -170,16 +170,22 @@ Rectangle {
             ctx.textAlign = "center"
             ctx.textBaseline = "middle"
             if (!root.previewRows.length) for (const candidate of root.candidates) {
-                const cx = margin + candidate[0] * step, cy = margin + candidate[1] * step
-                ctx.fillStyle = "#17344a"
-                ctx.strokeStyle = "#98e4d6"
-                ctx.lineWidth = Math.max(1, step * .05)
-                ctx.beginPath(); ctx.arc(cx, cy, step * .37, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-                ctx.fillStyle = "#ffffff"
-                ctx.font = "bold " + Math.round(step * .45) + "px sans-serif"
+                const cx = margin + candidate.x * step, cy = margin + candidate.y * step
+                const radius = step * (candidate.uncertain ? .32 : .46)
+                ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+                ctx.fillStyle = candidate.fill
+                ctx.globalAlpha = candidate.uncertain ? .6 : .8
+                ctx.fill()
+                ctx.strokeStyle = candidate.best ? "#0ac8fa" : candidate.ink
+                ctx.globalAlpha = candidate.best ? 1 : .42
+                ctx.lineWidth = Math.max(1, step * (candidate.best ? .08 : .035))
+                ctx.stroke()
+                ctx.globalAlpha = 1
+                ctx.fillStyle = candidate.ink
+                ctx.font = "bold " + Math.max(7, Math.round(step * (candidate.label.length > 3 ? .29 : .35))) + "px sans-serif"
                 ctx.textAlign = "center"
                 ctx.textBaseline = "middle"
-                ctx.fillText(String(candidate[2]), cx, cy)
+                ctx.fillText(candidate.label, cx, cy)
             }
             for (const marker of root.ruleMarkers) {
                 const cx = margin + (marker[0] % root.boardSize) * step
@@ -218,8 +224,8 @@ Rectangle {
             onClicked: function(mouse) {
                 const p = pointAt(mouse)
                 if (p[0] < 0 || !root.controller) return
-                const candidate = root.candidates.find(c => c[0] === p[0] && c[1] === p[1])
-                if (candidate) root.candidateRequested(candidate[3])
+                const candidate = root.candidates.find(c => c.x === p[0] && c.y === p[1])
+                if (candidate) root.candidateRequested(candidate.vertex)
                 else root.playRequested(p[0], p[1])
             }
         }

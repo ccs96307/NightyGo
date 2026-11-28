@@ -1,5 +1,6 @@
 """PySide6 board renderer and pointer interaction."""
 
+from dataclasses import asdict
 import math
 import time
 
@@ -7,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from nightygo.materials import BOARD_MATERIALS, STONE_MATERIALS, board_texture
 from nightygo.model import EMPTY, GoGame
+from nightygo.ui.candidate_hint import CandidateHint
 from nightygo.preview import stone_pixmap, stone_preview
 
 
@@ -23,7 +25,7 @@ class BoardWidget(QtWidgets.QWidget):
         self._game: GoGame | None = None
         self._board_snapshot: tuple[tuple[int, ...], ...] | None = None
         self._hover_point: tuple[int, int] | None = None
-        self._analysis_points: tuple[tuple[int, int, int], ...] = ()
+        self._analysis_points: tuple[CandidateHint, ...] = ()
         self._ownership: tuple[float, ...] = ()
         self._ownership_size = 0
         self._rule_markers = []
@@ -188,23 +190,12 @@ class BoardWidget(QtWidgets.QWidget):
         self._board_snapshot = game.board
         self.update()
 
-    def set_analysis_moves(self, vertices: list[str], board_size: int) -> None:
-        """Set ranked GTP candidate vertices for lightweight board overlays."""
-        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
-        points = []
-        for rank, vertex in enumerate(vertices):
-            if len(vertex) < 2 or vertex[0] not in columns:
-                continue
-            try:
-                x = columns.index(vertex[0])
-                y = board_size - int(vertex[1:])
-            except ValueError:
-                continue
-            if 0 <= x < board_size and 0 <= y < board_size:
-                points.append((x, y, rank))
-        if self._analysis_points != tuple(points):
-            self._analysis_points = tuple(points)
-            self.candidatesChanged.emit([[x, y, rank + 1, vertices[rank]] for x, y, rank in points])
+    def set_candidate_hints(self, hints: list[CandidateHint]) -> None:
+        """Send the same annotations to the painter and the QML board."""
+        points = tuple(hints)
+        if self._analysis_points != points:
+            self._analysis_points = points
+            self.candidatesChanged.emit([asdict(hint) for hint in hints])
             self.update()
 
     def set_ownership(self, values: tuple[float, ...] | list[float], board_size: int) -> None:
@@ -290,7 +281,7 @@ class BoardWidget(QtWidgets.QWidget):
             if point is not None:
                 if self.previewing_variation:
                     return
-                if not self._markup_mode and any((x, y) == point for x, y, _ in self._analysis_points):
+                if not self._markup_mode and any((hint.x, hint.y) == point for hint in self._analysis_points):
                     x, y = point
                     self.candidateClicked.emit(f"{'ABCDEFGHJKLMNOPQRSTUVWXYZ'[x]}{self._game.size - y}")
                     return
@@ -572,27 +563,26 @@ class BoardWidget(QtWidgets.QWidget):
     ) -> None:
         if not self._analysis_points:
             return
-        colors = ("#ffd166", "#58d6c0", "#6db8ff", "#c38cff")
-        for x, y, rank in self._analysis_points:
-            if self._game.board[y][x] != EMPTY:
+        for hint in self._analysis_points:
+            if self._game.board[hint.y][hint.x] != EMPTY:
                 continue
-            center = QtCore.QPointF(left + x * step, top + y * step)
-            radius = step * (0.34 if rank == 0 else 0.29)
-            fill = QtGui.QColor(colors[min(rank, len(colors) - 1)])
-            fill.setAlpha(205 if rank == 0 else 165)
-            painter.setPen(QtGui.QPen(QtGui.QColor("#f6f7fb"), max(1.0, step * 0.035)))
+            center = QtCore.QPointF(left + hint.x * step, top + hint.y * step)
+            radius = step * (0.32 if hint.uncertain else 0.46)
+            bounds = QtCore.QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
+            fill = QtGui.QColor(hint.fill)
+            fill.setAlphaF(0.6 if hint.uncertain else 0.8)
             painter.setBrush(fill)
-            painter.drawEllipse(center, radius, radius)
-            painter.setPen(QtGui.QColor("#151922"))
-            font = painter.font()
-            font.setBold(True)
-            font.setPointSizeF(max(7.0, step * 0.28))
-            painter.setFont(font)
-            painter.drawText(
-                QtCore.QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
-                QtCore.Qt.AlignmentFlag.AlignCenter,
-                str(rank + 1),
-            )
+            outline = QtGui.QColor("#0ac8fa" if hint.best else hint.ink)
+            outline.setAlphaF(1.0 if hint.best else 0.42)
+            painter.setPen(QtGui.QPen(outline, max(1.0, step * (0.08 if hint.best else 0.035))))
+            painter.drawEllipse(bounds)
+            if hint.label:
+                font = painter.font()
+                font.setBold(True)
+                font.setPixelSize(max(7, round(step * (0.29 if len(hint.label) > 3 else 0.35))))
+                painter.setFont(font)
+                painter.setPen(QtGui.QColor(hint.ink))
+                painter.drawText(bounds, QtCore.Qt.AlignmentFlag.AlignCenter, hint.label)
 
     @staticmethod
     def _draw_sphere_lighting(painter: QtGui.QPainter, target: QtCore.QRectF) -> None:

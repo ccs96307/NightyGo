@@ -151,6 +151,7 @@ class GtpEngine(QtCore.QObject):
     ready = QtCore.Signal(str, str)
     responseReceived = QtCore.Signal(int, str, str)
     analysisUpdated = QtCore.Signal(object)
+    candidatesUpdated = QtCore.Signal(object)
     rootInfoUpdated = QtCore.Signal(object)
     ownershipUpdated = QtCore.Signal(object)
     errorOccurred = QtCore.Signal(str)
@@ -389,6 +390,8 @@ class GtpEngine(QtCore.QObject):
             line = line.rstrip("\r")
             if line.startswith("info "):
                 analyses = parse_katago_info_lines(line)
+                if analyses:
+                    self.candidatesUpdated.emit(analyses)
                 for analysis in analyses:
                     self.analysisUpdated.emit(analysis)
                 root = parse_katago_root_info(line)

@@ -4,9 +4,16 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';
+import {parseSgf} from '../../web/sgf-core.js';
+import {engineRecord} from '../../web/sgf-position.js';
 
 const url = process.argv[2] || 'http://127.0.0.1:8000/';
-const line = 'Q17 O17 P17 O16 R16 P16 D16 K16 Q3 D3 Q5 P4 P5 P3 R3 R2 O5 Q2 R14 L4 N3'.split(' ');
+const fixture = new URL('./fixtures/candidate-comparison.sgf',import.meta.url);
+const [root] = parseSgf(await readFile(fixture,'utf8'));
+const nodes = [root];
+while (nodes.at(-1).children.length) nodes.push(nodes.at(-1).children[0]);
+const moves = engineRecord(nodes);
 // KataGo 1.18.1 OpenCL FP32, kata-raw-nn 0, no randomized symmetry, Chinese-OGS, komi 6.5.
 // Each pair is White's win probability and lead in points for the 21-stone board, then Q4 and Q16.
 const references = {
@@ -14,7 +21,8 @@ const references = {
   'kata1-tf3-b11c768-s12502M-d6619M.bin.gz': [[.246441,-1.577],[.110139,-4.001],[.108664,-3.839]],
 };
 
-const softwareGpu = process.argv.includes('--swiftshader');
+const limitsOnly = process.argv.includes('--check-gpu-limit');
+const softwareGpu = limitsOnly || process.argv.includes('--swiftshader');
 const gpu = softwareGpu || process.argv.includes('--webgpu');
 const args = gpu ? ['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--enable-features=Vulkan',
   '--use-angle=vulkan','--disable-vulkan-surface'] : ['--disable-gpu','--disable-unsafe-webgpu'];
@@ -27,7 +35,8 @@ try {
   }));
   await page.goto(url);
   for (const [model, expected] of Object.entries(references)) {
-    const results = await page.evaluate(async ({model, line, gpu}) => {
+    if (limitsOnly && !model.includes('b11c768')) continue;
+    const results = await page.evaluate(async ({model, moves, gpu, limitsOnly}) => {
       const worker = new Worker('reference-batch-worker.js');
       let requestId = 0;
       function request(type, args) {
@@ -47,15 +56,15 @@ try {
         if (!network.ok) throw Error(model + ' returned HTTP ' + network.status);
         const loaded = await request('load', {bytes:await network.arrayBuffer(), size:19});
         if (loaded.gpu !== gpu) throw Error('Reference test loaded the wrong backend');
+        if (limitsOnly) return loaded.inferenceBatchLimit;
         const results = [];
-        for (const sequence of [line, [...line, 'Q4'], [...line, 'Q16']]) {
-          const moves = sequence.map((point, i) => ({
-            color:i % 2 + 1, loc:(19 - Number(point.slice(1))) * 19 + 'ABCDEFGHJKLMNOPQRST'.indexOf(point[0]),
-          }));
-          const toPlay = sequence.length % 2 + 1;
-          const result = await request('analyze', {moves, toPlay, komi:6.5, rules:'Chinese-OGS'});
+        // Top-left origin, zero-based: Q4 and Q16 are column 15 on rows 15 and 3.
+        for (const reply of [null, 15*19+15, 3*19+15]) {
+          const sequence = reply === null ? moves : [...moves,{op:2,loc:reply}];
+          const toPlay = reply === null ? 2 : 1;
+          const result = await request('analyze', {moves:sequence, toPlay, komi:6.5, rules:'Chinese-OGS'});
           results.push([result.whiteWinrate, result.winrate, result.value[4]]);
-          if (sequence === line && gpu) {
+          if (reply === null && gpu) {
             const differences = await request('referenceBatch', {moves});
             if (!differences.every(delta => Number.isFinite(delta) && delta < .04)) {
               throw Error(model+' changed policy/value outputs when batching 16 leaves: '+differences);
@@ -66,7 +75,12 @@ try {
       } finally {
         worker.terminate();
       }
-    }, {model,line,gpu});
+    }, {model,moves,gpu,limitsOnly});
+    if (limitsOnly) {
+      assert.equal(results,1,'The strong model must split large WebGPU leaf batches');
+      console.log('PASS strong WebGPU model batch limit',results);
+      continue;
+    }
     for (const [i,[white,mover,lead]] of results.entries()) {
       const [expectedWhite,expectedLead] = expected[i];
       const expectedMover = i === 0 ? expectedWhite : 1 - expectedWhite;

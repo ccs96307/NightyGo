@@ -80,6 +80,7 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/
+          node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/ --check-gpu-limit
       - name: Verify web client and SGF unit tests
         run: |
           node --check web/app.js

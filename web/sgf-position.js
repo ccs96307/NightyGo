@@ -75,3 +75,26 @@ export function replayPath(nodes, applyMove) {
   }
   return {board, toPlay, last, captures, positionHistory};
 }
+
+// Event opcodes match the browser engine's RecordOp. The end marker keeps every
+// setup node atomic, including point lists that overlap across AE/AB/AW.
+export function engineRecord(nodes) {
+  const size = sgfBoardSize(nodes[0]);
+  const events = [];
+  if (Number(nodes[0].props.HA?.[0]) >= 2) events.push({op: 0, loc: WHITE});
+  for (const {props} of nodes) {
+    if (props.AE || props.AB || props.AW) {
+      for (const [key, op] of [['AE', 3], ['AB', 4], ['AW', 5]]) {
+        for (const [x, y] of expandSetup(props[key], size)) events.push({op, loc: y * size + x});
+      }
+      events.push({op: 6, loc: 0});
+    }
+    if (props.PL) events.push({op: 0, loc: props.PL[0] === 'W' ? WHITE : BLACK});
+    if (props.B || props.W) {
+      const [value] = props.B || props.W;
+      const [x, y] = isSgfPass(value, size) ? [-1, 0] : decodePoint(value, size);
+      events.push({color: props.B ? BLACK : WHITE, loc: y * size + x});
+    }
+  }
+  return events;
+}

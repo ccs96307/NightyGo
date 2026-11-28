@@ -1,0 +1,46 @@
+--- a/cpp/kataeval/kataeval.cpp
++++ b/cpp/kataeval/kataeval.cpp
+@@ -162,6 +162,7 @@
+ 
+ KATAEVAL_EXPORT int kgeLoad(const char* modelPath, int boardSize) {
+   try {
++    if(boardSize < 2 || boardSize > Board::MAX_LEN) throw std::runtime_error("Unsupported KataGo board size");
+     Board::initHash();
+     ScoreValue::initTables();
+     NeuralNet::globalInitialize();
+@@ -311,8 +312,13 @@
+ // replaying them as moves would drop all but the first. Mirrors KataGo's placeFreeHandicap
+ // (gtp.cpp): place the stones, then start the history with the opponent to move. moveLocs[i]
+ // is y*xLen+x (or < 0 for a pass); moveCols[i] is 1 (black) / 2 (white).
++static void copyRecordPosition(Board& board, BoardHistory& hist);
+ static void buildBoardHist(const int* moveLocs, const int* moveCols, int numMoves, double komi,
+                            Board& board, BoardHistory& hist) {
++  if(numMoves == -1) {
++    copyRecordPosition(board, hist);
++    return;
++  }
+   Rules rules = Rules::getTrompTaylorish();
+   rules.komi = (float)komi;
+   board = Board(gXLen, gYLen);
+@@ -356,7 +362,14 @@
+       for(int y = 0; y < gYLen; y++)
+         for(int x = 0; x < gXLen; x++)
+           boardOut[y * gXLen + x] = (int)board.colors[Location::getLoc(x, y, gXLen)];
+-    return evalBoardHist(board, hist, (Player)toPla, policyOut, valueOut, ownerOut);
++    int ok = evalBoardHist(board, hist, (Player)toPla, policyOut, valueOut, ownerOut);
++    if(ok && numMoves == -1 && policyOut) {
++      for(int y = 0; y < gYLen; y++) for(int x = 0; x < gXLen; x++) {
++        if(!hist.isLegal(board, Location::getLoc(x,y,gXLen), toPla))
++          policyOut[y*gXLen + x] = -std::numeric_limits<float>::infinity();
++      }
++    }
++    return ok;
+   } catch(const std::exception& e) {
+     gErr = e.what();
+     return 0;
+@@ -1002,3 +1015,5 @@
+ #endif  // KGE_THREADS
+ 
+ }  // extern "C"
++
++#include "nightygo-position.inc"

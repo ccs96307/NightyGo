@@ -33,8 +33,40 @@ async function check() {
         assert.ok(Number.isFinite(point) && Math.abs(point) <= 1, 'ownership must be normalized');
       }
     }
+    const locations = m._malloc(64 * 4), operations = m._malloc(64 * 4), board = m._malloc(81 * 4);
+    function select(events, player, komi = 6.5) {
+      m.HEAP32.set(events.map(e => e[1]), locations >> 2);
+      m.HEAP32.set(events.map(e => e[0]), operations >> 2);
+      const ok = m._kgeSetPosition(locations, operations, events.length, player, komi);
+      assert.ok(ok, m.ccall('kgeError', 'string', [], []));
+    }
+    async function evaluate(player) {
+      const args = [0, 0, -1, player, 6.5, board, policy, value, owner];
+      assert.equal(await m.ccall('kgeEvalSeq', 'number', args.map(() => 'number'), args, {async: true}), 1);
+    }
+    // A mixed-colour SGF setup gives black a one-stone ko capture at C7.
+    const setup = [[4,2],[4,10],[4,12],[5,11],[5,19],[5,21],[5,29],[6,0]];
+    const capture = [...setup, [1,20]];
+    select(capture, 2);
+    await evaluate(2);
+    assert.equal(m.HEAP32[(board >> 2) + 11], 0);
+    assert.equal(m.HEAP32[(board >> 2) + 20], 1);
+    assert.equal(m.HEAPF32[(policy >> 2) + 11], -Infinity, 'ko recapture suggested');
+
+    // White passes, then PL[W] restores white to play. Simple ko has expired;
+    // positional superko must still prevent recreating the starting diagram.
+    select([...capture, [2,-1], [0,2]], 2);
+    await evaluate(2);
+    assert.equal(m.HEAPF32[(policy >> 2) + 11], -Infinity, 'older ko history was forgotten');
+
+    // A mid-game AE/AW setup starts a new diagram, freeing this very same capture.
+    select([...capture, [3,10], [5,10], [4,10], [6,0], [0,2]], 2);
+    await evaluate(2);
+    assert.equal(m.HEAP32[(board >> 2) + 10], 1);
+    assert.ok(Number.isFinite(m.HEAPF32[(policy >> 2) + 11]), 'edited diagram kept old superko ban');
+    [locations, operations, board].forEach(ptr => m._free(ptr));
     [guard, owner, value, policy].forEach(ptr => m._free(ptr));
-    console.log('PASS real model: black and white perspective, ownership range and buffer lifetime');
+    console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup and superko');
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }

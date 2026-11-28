@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSgf} from '../sgf-core.js';
-import {replayPath, sgfBoardSize} from '../sgf-position.js';
+import {engineRecord, replayPath, sgfBoardSize} from '../sgf-position.js';
 
 test('ordinary handicap starts with White and explicit PL takes precedence', () => {
   const [root] = parseSgf('(;SZ[9]HA[2]AB[gc][cg])');
@@ -25,4 +25,13 @@ test('rejects malformed moves before calling the rules engine', () => {
     const [game] = parseSgf('(;SZ[9];' + move + ')');
     assert.throws(() => replayPath([game, game.children[0]]), /SGF/);
   }
+});
+
+test('AI record preserves setup node boundaries, PL and legacy pass moves', () => {
+  const [root] = parseSgf('(;SZ[9]HA[2]AB[aa:ba]AW[bb]PL[B];B[tt];AE[aa]AW[ca]PL[W])');
+  const line = [root, root.children[0], root.children[0].children[0]];
+  assert.deepEqual(engineRecord(line), [
+    {op:0,loc:2}, {op:4,loc:0}, {op:4,loc:1}, {op:5,loc:10}, {op:6,loc:0}, {op:0,loc:1},
+    {color:1,loc:-1}, {op:3,loc:0}, {op:5,loc:2}, {op:6,loc:0}, {op:0,loc:2},
+  ]);
 });

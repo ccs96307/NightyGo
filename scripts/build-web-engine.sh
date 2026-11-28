@@ -13,11 +13,15 @@ if [[ ! -f "$SOURCE_DIR/scripts/build-eval.sh" ]]; then
 fi
 git -C "$SOURCE_DIR" checkout --detach "$KATAGO_REF"
 # Both the live page and checked-in engine use this fix for the direct eval ABI.
-PATCH="$ROOT/scripts/katago-browser-eval.patch"
-if ! git -C "$SOURCE_DIR" apply --reverse --check "$PATCH" 2>/dev/null; then
-  git -C "$SOURCE_DIR" apply --check "$PATCH"
-  git -C "$SOURCE_DIR" apply "$PATCH"
-fi
+for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch"; do
+  if ! git -C "$SOURCE_DIR" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$SOURCE_DIR" apply --check "$patch"
+    git -C "$SOURCE_DIR" apply "$patch"
+  fi
+done
+cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
+# Match the 2–25 board sizes accepted by the SGF editor.
+sed -i 's/CFLAGS=( -O2 /CFLAGS=( -DCOMPILE_MAX_BOARD_LEN=25 -O2 /' "$SOURCE_DIR/scripts/build-eval.sh"
 if [[ ! -f /usr/include/eigen3/Eigen/Dense ]]; then
   echo 'Install Eigen 3 headers (for example: apt install libeigen3-dev).' >&2; exit 2
 fi

@@ -3,14 +3,16 @@ importScripts('assets/engine/kataeval.js');
 let moduleInstance, boardSize = 19, moveLocPtr, moveColorPtr;
 let lastStoppedAnalysis = 0;
 let latestRequestId = 0;
-function allocateMoves(moves) {
+function preparePosition(moves, toPlay, komi) {
   if (moveLocPtr) moduleInstance._free(moveLocPtr);
   if (moveColorPtr) moduleInstance._free(moveColorPtr);
   const max = Math.max(1, moves.length);
   moveLocPtr = moduleInstance._malloc(max * 4); moveColorPtr = moduleInstance._malloc(max * 4);
   const locs = moveLocPtr >> 2, cols = moveColorPtr >> 2;
-  moves.forEach((m, i) => { moduleInstance.HEAP32[locs + i] = m.loc; moduleInstance.HEAP32[cols + i] = m.color; });
-  return moves.length;
+  moves.forEach((m, i) => { moduleInstance.HEAP32[locs + i] = m.loc; moduleInstance.HEAP32[cols + i] = m.op ?? m.color; });
+  const ok = moduleInstance.ccall('kgeSetPosition', 'number', Array(5).fill('number'),
+    [moveLocPtr, moveColorPtr, moves.length, toPlay, komi]);
+  if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
 }
 async function load({bytes, size}, onProgress = () => {}) {
   boardSize = size;
@@ -22,10 +24,11 @@ async function load({bytes, size}, onProgress = () => {}) {
   return {version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
 }
 async function evaluateMoves(moves,toPlay,komi) {
-  const count = allocateMoves(moves), hw = boardSize * boardSize;
+  preparePosition(moves, toPlay, komi);
+  const hw = boardSize * boardSize;
   const policy = moduleInstance._malloc((hw + 1) * 4), value = moduleInstance._malloc(5 * 4), owner = moduleInstance._malloc(hw * 4);
   try {
-    const ok = await moduleInstance.ccall('kgeEvalSeq','number',Array(9).fill('number'),[moveLocPtr,moveColorPtr,count,toPlay,komi,0,policy,value,owner],{async:true});
+    const ok = await moduleInstance.ccall('kgeEvalSeq','number',Array(9).fill('number'),[0,0,-1,toPlay,komi,0,policy,value,owner],{async:true});
     if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
     const vals = Array.from(moduleInstance.HEAPF32.subarray(value >> 2,(value >> 2)+5));
     // KataGo returns win/loss/no-result logits; normalize before exposing percentages.
@@ -43,9 +46,10 @@ async function evaluateMoves(moves,toPlay,komi) {
   }
 }
 async function searchMoves({moves,toPlay,komi,visits,maxSearchTimeMs=15000}) {
-  const count = allocateMoves(moves), best=moduleInstance._malloc(4), wr=moduleInstance._malloc(4), pvCap=12, pv=moduleInstance._malloc(pvCap*4), pvLen=moduleInstance._malloc(4), done=moduleInstance._malloc(4);
+  preparePosition(moves, toPlay, komi);
+  const best=moduleInstance._malloc(4), wr=moduleInstance._malloc(4), pvCap=12, pv=moduleInstance._malloc(pvCap*4), pvLen=moduleInstance._malloc(4), done=moduleInstance._malloc(4);
   try {
-    const ok=await moduleInstance.ccall('kgeSearch','number',Array(13).fill('number'),[moveLocPtr,moveColorPtr,count,toPlay,komi,visits,maxSearchTimeMs,best,wr,pv,pvCap,pvLen,done],{async:true});
+    const ok=await moduleInstance.ccall('kgeSearch','number',Array(13).fill('number'),[0,0,-1,toPlay,komi,visits,maxSearchTimeMs,best,wr,pv,pvCap,pvLen,done],{async:true});
     if(!ok)throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
     const result={best:moduleInstance.HEAP32[best>>2],winrate:moduleInstance.HEAPF32[wr>>2],visits:moduleInstance.HEAP32[done>>2],pv:Array.from(moduleInstance.HEAP32.subarray(pv>>2,(pv>>2)+moduleInstance.HEAP32[pvLen>>2]))};
     return result;

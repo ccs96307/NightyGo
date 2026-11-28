@@ -1,7 +1,7 @@
 import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
-import {sgfBoardSize, decodePoint, expandSetup, isSgfPass, replayPath} from "./sgf-position.js";
+import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath} from "./sgf-position.js";
 import {makeRecovery, readRecovery} from './recovery.js';
 import {layoutGameTree, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
 import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js";
@@ -265,7 +265,7 @@ function updateCandidateSearch(data) {
   updateCandidateVisitSummary();
 }
 function gameKomi() { return Number(root.props.KM?.[0] ?? 6.5); }
-function movesForPath(nodes=path){const rootProps=nodes[0]?.props||{};if(rootProps.AW||rootProps.AE||nodes.slice(1).some(n=>n.props?.AB||n.props?.AW||n.props?.AE))throw Error(tr('unsupportedSetup'));const setup=expandSetup(rootProps.AB,boardSize());if(setup.length===1)throw Error(tr('unsupportedHandicap'));return [...setup.map(([x,y])=>({loc:y*boardSize()+x,color:BLACK})),...nodes.flatMap(node=>{const p=node.props||{};const color=p.B?BLACK:p.W?WHITE:null;if(!color)return[];const value=(p.B||p.W)[0];return [{loc:isSgfPass(value, boardSize()) ? -1 : (value.charCodeAt(1)-97)*boardSize()+value.charCodeAt(0)-97,color}]})]}
+function movesForPath(nodes = path) { return engineRecord(nodes); }
 async function refreshModels() {
   const models = await listModels();
   modelAvailable = models.length > 0;

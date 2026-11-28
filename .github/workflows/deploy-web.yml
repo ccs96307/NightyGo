@@ -6,7 +6,7 @@ on:
     paths:
       - 'web/**'
       - 'scripts/build-web-engine.sh'
-      - 'scripts/katago-browser-eval.patch'
+      - 'scripts/katago-browser-*'
       - 'scripts/check-web-eval.cjs'
       - '.github/workflows/deploy-web.yml'
   workflow_dispatch:

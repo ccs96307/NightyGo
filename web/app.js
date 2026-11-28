@@ -396,7 +396,7 @@ async function loadSelectedModel({automatic=false,id=$('#model-select').value}={
 }
 // The native rule-specific legality mask already includes ko, superko, suicide and pass.
 function legalCandidates(candidates) { return candidates.slice(0, 8); }
-function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRST'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
+function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
 function updateCandidateVisitSummary(){const completed=candidateAnalysis.filter(candidate=>candidate.winrate!==null);const visits=completed.reduce((sum,candidate)=>sum+candidate.visits,0);$('#visits').textContent=completed.length?tr('candidateSearchSummary',{candidates:completed.length,visits,rounds:candidateAnalysisRounds}):candidateAnalysis.length?`0 / ${candidateAnalysis.length}`:tr('neuralInference')}
 function updateBoardCandidateCallout() {
   refreshVariationControls();

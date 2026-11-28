@@ -64,9 +64,41 @@ async function check() {
     await evaluate(2);
     assert.equal(m.HEAP32[(board >> 2) + 10], 1);
     assert.ok(Number.isFinite(m.HEAPF32[(policy >> 2) + 11]), 'edited diagram kept old superko ban');
+    const counts = m._malloc(8), rates = m._malloc(8), pv = m._malloc(24 * 4), pvLength = m._malloc(4);
+    async function step(move, visits) {
+      const args = [move, visits, 10000, counts, rates, pv, 24, pvLength];
+      const ok = await m.ccall('kgeSearchStep', 'number', args.map(() => 'number'), args, {async:true});
+      assert.ok(ok, m.ccall('kgeError', 'string', [], []));
+      return {visits:m.HEAP32[counts >> 2], root:m.HEAP32[(counts >> 2)+1],
+        pv:Array.from(m.HEAP32.subarray(pv >> 2, (pv >> 2) + m.HEAP32[pvLength >> 2]))};
+    }
+    select([], 1);
+    // The same root survives repeated requests, including after stopping and resuming.
+    await step(20,1);
+    const first = await step(20,8), second = await step(20,8);
+    assert.equal(first.visits, 9);
+    assert.equal(second.visits, 17);
+    assert.equal(second.root, 17);
+    assert.equal(second.pv[0], 20);
+    assert.ok(second.pv.length >= 2);
+    const other = await step(60,2);
+    assert.equal(other.visits, 2);
+    assert.equal(other.root, 19);
+    // Promote the played continuation and keep its real subtree (and reply).
+    select([[1,20]], 2);
+    const promoted = await step(-2,0);
+    assert.equal(promoted.root, 17);
+    assert.equal(promoted.pv[0], second.pv[1]);
+    await step(promoted.pv[0],1);
+    assert.equal((await step(-2,0)).root, 18);
+    select([[1,20]], 2, 7.5);
+    assert.equal((await step(-2,0)).root, 0, 'changed komi reused stale tree');
+    select([[4,20],[6,0],[0,2]], 2);
+    assert.equal((await step(-2,0)).root, 0, 'setup edit reused a played-move tree');
+    [counts, rates, pv, pvLength].forEach(ptr => m._free(ptr));
     [locations, operations, board].forEach(ptr => m._free(ptr));
     [guard, owner, value, policy].forEach(ptr => m._free(ptr));
-    console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup and superko');
+    console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup, superko, retained visits, complete PV and subtree promotion');
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }

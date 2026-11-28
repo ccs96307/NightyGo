@@ -72,6 +72,8 @@ void replayRecord(RecordPosition& pos, const std::vector<RecordEvent>& events) {
 }
 }  // namespace
 
+static void recordPositionChanged(const RecordPosition* before, const RecordPosition& after);
+
 static void copyRecordPosition(Board& board, BoardHistory& hist) {
   if(!recordPosition) throw std::runtime_error("No SGF position selected");
   board = recordPosition->board;
@@ -91,6 +93,7 @@ extern "C" KATAEVAL_EXPORT int kgeSetPosition(const int* locations, const int* o
     replayRecord(*next, events);
     recordPlayer(*next, toPlay);
     next->events = std::move(events);
+    recordPositionChanged(recordPosition.get(), *next);
     recordPosition = std::move(next);
     return 1;
   } catch(const std::exception& e) {
@@ -98,3 +101,5 @@ extern "C" KATAEVAL_EXPORT int kgeSetPosition(const int* locations, const int* o
     return 0;
   }
 }
+
+#include "nightygo-search.inc"

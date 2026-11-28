@@ -38,47 +38,89 @@ async function evaluateMoves(moves,toPlay,komi) {
     vals[0]=probs[0]/probSum;vals[1]=probs[1]/probSum;vals[2]=probs[2]/probSum;
     const logits = Array.from(moduleInstance.HEAPF32.subarray(policy >> 2,(policy >> 2)+hw+1));
     const ownership = Array.from(moduleInstance.HEAPF32.subarray(owner >> 2,(owner >> 2)+hw));
-    const best = logits.map((v,loc)=>({loc,score:v})).filter(x=>x.loc===hw||Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);
+    const best = logits.map((v,loc)=>({loc,score:v})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);
     const out = {value:vals,candidates:best,ownership};
     return out;
   } finally {
     for (const ptr of [policy, value, owner]) moduleInstance._free(ptr);
   }
 }
-async function searchMoves({moves,toPlay,komi,visits,maxSearchTimeMs=15000}) {
-  preparePosition(moves, toPlay, komi);
-  const best=moduleInstance._malloc(4), wr=moduleInstance._malloc(4), pvCap=12, pv=moduleInstance._malloc(pvCap*4), pvLen=moduleInstance._malloc(4), done=moduleInstance._malloc(4);
+const ANY_MOVE = -2;
+const yieldToWorker = () => new Promise(resolve => setTimeout(resolve, 0));
+
+// One WASM step keeps the native PUCT tree and returns its actual visit counts.
+// Small, timed batches let a position change interrupt even a high-visit profile.
+async function searchStep(move, visits) {
+  const pvCap = 24;
+  const counts = moduleInstance._malloc(8), rates = moduleInstance._malloc(8);
+  const line = moduleInstance._malloc(4 * pvCap), length = moduleInstance._malloc(4);
   try {
-    const ok=await moduleInstance.ccall('kgeSearch','number',Array(13).fill('number'),[0,0,-1,toPlay,komi,visits,maxSearchTimeMs,best,wr,pv,pvCap,pvLen,done],{async:true});
-    if(!ok)throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
-    const result={best:moduleInstance.HEAP32[best>>2],winrate:moduleInstance.HEAPF32[wr>>2],visits:moduleInstance.HEAP32[done>>2],pv:Array.from(moduleInstance.HEAP32.subarray(pv>>2,(pv>>2)+moduleInstance.HEAP32[pvLen>>2]))};
-    return result;
+    const args = [move, visits, 80, counts, rates, line, pvCap, length];
+    const ok = await moduleInstance.ccall('kgeSearchStep', 'number', args.map(() => 'number'), args, {async:true});
+    if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+    return {
+      visits: moduleInstance.HEAP32[counts >> 2], rootVisits: moduleInstance.HEAP32[(counts >> 2) + 1],
+      winrate: moduleInstance.HEAPF32[rates >> 2], rootWinrate: moduleInstance.HEAPF32[(rates >> 2) + 1],
+      pv: Array.from(moduleInstance.HEAP32.subarray(line >> 2, (line >> 2) + moduleInstance.HEAP32[length >> 2])),
+    };
   } finally {
-    for (const ptr of [best, wr, pv, pvLen, done]) moduleInstance._free(ptr);
+    [counts, rates, line, length].forEach(ptr => moduleInstance._free(ptr));
   }
 }
-async function analyzeCandidates({moves,toPlay,komi,candidateLocs,visits=128,maxSearchTimeMs=15000,continuous=false},onUpdate=()=>{}, shouldStop=()=>false){
-  const candidates=new Map(),opponent=toPlay===1?2:1,total=Math.max(1,candidateLocs.length),perCandidateTime=Math.max(250,Math.floor(maxSearchTimeMs/total));
-  if (!candidateLocs.length) return {candidates: [], rounds: 0};
-  let round=0;
-  do{
-    round++;
-    for(let index=0;index<candidateLocs.length;index++){
-      if(shouldStop()) break;
-      const loc=candidateLocs[index],moveLoc=loc===boardSize*boardSize?-1:loc;
-      onUpdate({type:'analysisProgress',current:index+1,total,loc,round});
-      const result=await searchMoves({moves:[...moves,{loc:moveLoc,color:toPlay}],toPlay:opponent,komi,visits,maxSearchTimeMs:perCandidateTime});
-      // A CPU/WASM call can resolve synchronously. Return to the worker's event
-      // loop between candidates so a stop or position change can be delivered.
-      if (continuous) await new Promise(resolve => setTimeout(resolve, 0));
-      if (shouldStop()) break;
-      const previous=candidates.get(loc),sample=Math.max(1,result.visits),sampleWinrate=Math.max(0,Math.min(1,1-result.winrate));
-      const candidate={loc,visits:(previous?.visits||0)+result.visits,winrate:previous?((previous.winrate*previous.visits+sampleWinrate*sample)/(previous.visits+sample)):sampleWinrate,pv:result.pv};
-      candidates.set(loc,candidate);onUpdate({type:'analysisCandidate',candidate});
+
+async function deepen(move, budget, milliseconds, shouldStop, onSample) {
+  const start = performance.now();
+  let snapshot = await searchStep(move, 0);
+  const target = snapshot.visits + Math.max(1, budget);
+  let batch = snapshot.visits ? 4 : 1;
+  let lastPublished = -Infinity;
+  do {
+    if (shouldStop()) break;
+    const before = performance.now(), oldVisits = snapshot.visits;
+    snapshot = await searchStep(move, Math.min(batch, target - oldVisits));
+    await yieldToWorker();
+    if (shouldStop()) break;
+    const now = performance.now(), finished = snapshot.visits >= target || now - start >= milliseconds;
+    if (finished || now - lastPublished >= 200) {
+      onSample?.(snapshot);
+      lastPublished = now;
     }
-    onUpdate({type:'analysisRound',round});
-  }while(continuous&&!shouldStop());
-  return {candidates:[...candidates.values()].sort((a,b)=>b.winrate-a.winrate),rounds:round,stopped:shouldStop()};
+    if (finished || snapshot.visits <= oldVisits) break;
+    // Target a short interruptible GPU/CPU batch, at most one native NN batch.
+    batch = Math.max(1, Math.min(16, Math.round(60 * (snapshot.visits - oldVisits) / Math.max(1, now - before))));
+  } while (true);
+  return snapshot;
+}
+
+async function searchMoves({moves, toPlay, komi, visits, maxSearchTimeMs = 15000}, shouldStop = () => false) {
+  preparePosition(moves, toPlay, komi);
+  const result = await deepen(ANY_MOVE, visits, maxSearchTimeMs, shouldStop);
+  return {...result, best: result.pv[0] ?? -1, stopped: shouldStop()};
+}
+
+async function analyzeCandidates({moves, toPlay, komi, candidateLocs, visits = 128, maxSearchTimeMs = 15000, continuous = false}, onUpdate, shouldStop) {
+  const candidates = new Map();
+  const total = candidateLocs.length;
+  let round = 0;
+  if (total && !shouldStop()) {
+    preparePosition(moves, toPlay, komi);
+    do {
+      round++;
+      for (const [index, loc] of candidateLocs.entries()) {
+        if (shouldStop()) break;
+        const move = loc === boardSize * boardSize ? -1 : loc;
+        onUpdate({type:'analysisProgress', current:index+1, total, loc, round});
+        await deepen(move, visits, maxSearchTimeMs / total, shouldStop, snapshot => {
+          const {rootVisits, rootWinrate, ...stats} = snapshot;
+          const candidate = {loc, ...stats};
+          candidates.set(loc, candidate);
+          onUpdate({type:'analysisCandidate', candidate, rootVisits, rootWinrate});
+        });
+      }
+      if (!shouldStop()) onUpdate({type:'analysisRound', round});
+    } while (continuous && !shouldStop());
+  }
+  return {candidates:[...candidates.values()].sort((a,b) => b.winrate - a.winrate), rounds:round, stopped:shouldStop()};
 }
 let requestQueue=Promise.resolve();
 self.onmessage=({data})=>{
@@ -95,7 +137,7 @@ self.onmessage=({data})=>{
       if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
       else if(data.type==='analyze')result=await evaluateMoves(data.moves,data.toPlay,data.komi);
       else if(data.type==='analyzeCandidates')result=await analyzeCandidates(data, message => self.postMessage({requestId:data.requestId, ...message}), () => data.requestId <= lastStoppedAnalysis);
-      else if(data.type==='search')result=await searchMoves(data);
+      else if(data.type==='search')result=await searchMoves(data, () => data.requestId <= lastStoppedAnalysis);
       else throw new Error(`Unknown worker request: ${data.type}`);
       self.postMessage({requestId:data.requestId,type:data.type==='load'?'loaded':data.type,result});
     }catch(error){self.postMessage({requestId:data.requestId,type:'error',message:error.message||String(error)});}

@@ -1,0 +1,82 @@
+--- a/cpp/kataeval/kataeval.cpp
++++ b/cpp/kataeval/kataeval.cpp
+@@ -364,6 +364,14 @@
+           boardOut[y * gXLen + x] = (int)board.colors[Location::getLoc(x, y, gXLen)];
+     int ok = evalBoardHist(board, hist, (Player)toPla, policyOut, valueOut, ownerOut);
+     if(ok && numMoves == -1 && policyOut) {
++      if(hist.isGameFinished) {
++        std::fill(policyOut, policyOut + gXLen*gYLen+1, -std::numeric_limits<float>::infinity());
++        valueOut[0] = hist.winner == P_WHITE ? 0 : -1000;
++        valueOut[1] = hist.winner == P_BLACK ? 0 : -1000;
++        valueOut[2] = hist.winner == C_EMPTY ? 0 : -1000;
++        valueOut[3] = valueOut[4] = hist.finalWhiteMinusBlackScore;
++        return ok;
++      }
+       for(int y = 0; y < gYLen; y++) for(int x = 0; x < gXLen; x++) {
+         if(!hist.isLegal(board, Location::getLoc(x,y,gXLen), toPla))
+           policyOut[y*gXLen + x] = -std::numeric_limits<float>::infinity();
+@@ -502,6 +510,10 @@
+   return winner;
+ }
+ 
++static int advancePuct(SNode* root, const Board& board, const BoardHistory& history, Player player,
++                       int forceIndex, int visits, double maxTimeMs, int topK, double exploration,
++                       float* policies, float* values);
++
+ KATAEVAL_EXPORT int kgeSearch(const int* moveLocs, const int* moveCols, int numMoves,
+                               int toPla, double komi, int maxVisits, double maxTimeMs,
+                               int* bestMoveOut, float* winrateOut,
+@@ -518,7 +530,6 @@
+     SNode* root = new SNode();
+     std::vector<float> polBuf((size_t)KGE_MAX_BATCH * (hw + 1)), valBuf((size_t)KGE_MAX_BATCH * 5);
+     int totalVisits = 0;
+-    auto t0 = std::chrono::steady_clock::now();
+ 
+     // Expand the root once up front (so the batch loop sees priors).
+     {
+@@ -546,42 +557,9 @@
+       totalVisits = root->visits;
+     }
+ 
+-    bool timeUp = false;
+-    while(gumbelWinner < 0 && totalVisits < maxVisits && !timeUp) {
+-      int target = std::min(KGE_MAX_BATCH, maxVisits - totalVisits);
+-      std::vector<SNode*> leaves;
+-      std::vector<std::vector<SNode*>> paths;
+-      std::vector<Board> boards; std::vector<BoardHistory> hists; std::vector<Player> plas;
+-      boards.reserve(target); hists.reserve(target);
+-      for(int b = 0; b < target; b++) {
+-        Board board = rootBoard; BoardHistory hist = rootHist; Player pla = rootPla;
+-        std::vector<SNode*> path; SNode* node = root; node->virtualLoss++; path.push_back(node);
+-        while(node->expanded) {
+-          int ci = selectChildPUCT(node, pla, cPUCT);
+-          if(ci < 0) break;
+-          int mv = node->childMoves[ci];
+-          Loc loc = (mv < 0) ? Board::PASS_LOC : Location::getLoc(mv % gXLen, mv / gXLen, gXLen);
+-          hist.makeBoardMoveAssumeLegal(board, loc, pla, NULL);  // legal by construction
+-          pla = getOpp(pla);
+-          if(!node->children[ci]) node->children[ci] = new SNode();
+-          node = node->children[ci]; node->virtualLoss++; path.push_back(node);
+-        }
+-        leaves.push_back(node); paths.push_back(std::move(path));
+-        boards.push_back(std::move(board)); hists.push_back(std::move(hist)); plas.push_back(pla);
+-      }
+-      int B = (int)leaves.size();
+-      std::vector<const Board*> bp; std::vector<const BoardHistory*> hp;
+-      for(int i = 0; i < B; i++) { bp.push_back(&boards[i]); hp.push_back(&hists[i]); }
+-      evalBatch(bp, hp, plas, polBuf.data(), valBuf.data());
+-      for(int i = 0; i < B; i++) {
+-        SNode* leaf = leaves[i];
+-        double wu = whiteUtil(valBuf[i*5+0], valBuf[i*5+1], valBuf[i*5+2]);
+-        if(!leaf->expanded) expandNode(leaf, polBuf.data() + (size_t)i * (hw + 1), boards[i], hists[i], plas[i], topK);
+-        for(SNode* n : paths[i]) { n->valueSumWhite += wu; n->visits++; n->virtualLoss--; }
+-        totalVisits++;
+-      }
+-      double el = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+-      if(el >= maxTimeMs) timeUp = true;
++    if(gumbelWinner < 0) {
++      totalVisits += advancePuct(root, rootBoard, rootHist, rootPla, -1, maxVisits-totalVisits,
++                                 maxTimeMs, topK, cPUCT, polBuf.data(), valBuf.data());
+     }
+ 
+     // Best move: the Gumbel winner if Gumbel ran, else the most-visited root child (PUCT).

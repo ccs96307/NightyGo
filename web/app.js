@@ -253,6 +253,7 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
 
 function updateCandidateSearch(data) {
   if (data.type === 'analysisCandidate') {
+    if (Number.isFinite(data.rootWinrate)) $('#winrate').textContent = `${(data.rootWinrate * 100).toFixed(1)}%`;
     candidateAnalysis = candidateAnalysis.map(c => c.loc === data.candidate.loc ? data.candidate : c)
       .sort((a, b) => (b.winrate ?? -1) - (a.winrate ?? -1));
     renderCandidates();

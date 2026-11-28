@@ -115,7 +115,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._game_tree.node_selected.connect(self._tree_node_selected)
         self._tree_dock = QtWidgets.QDockWidget("Game Tree", self)
         self._tree_dock.setObjectName("gameTreeDock")
-        self._tree_dock.setWidget(self._game_tree)
+        self._collection_selector = QtWidgets.QComboBox()
+        self._collection_selector.activated.connect(self._select_collection_game)
+        tree_panel = QtWidgets.QWidget()
+        tree_layout = QtWidgets.QVBoxLayout(tree_panel)
+        tree_layout.setContentsMargins(0, 0, 0, 0)
+        tree_layout.addWidget(self._collection_selector)
+        tree_layout.addWidget(self._game_tree, 1)
+        self._tree_dock.setWidget(tree_panel)
+        self._displayed_root = self._controller.root
         self._tree_dock.setTitleBarWidget(DockTitleBar(self._tree_dock))
         self._game_tree.set_stone_material(
             self._settings.value("stone_material", "Traditional")
@@ -410,6 +418,7 @@ class MainWindow(QtWidgets.QMainWindow):
             title_bar = dock.titleBarWidget()
             if isinstance(title_bar, DockTitleBar):
                 title_bar.set_language(self._language)
+        self._refresh_collection_selector()
         self._game_tree.set_language(self._language)
         self._game_tree.set_theme(self._ui_theme)
         self._analysis_graph.set_language(self._language)
@@ -550,11 +559,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._controller.load_sgf(path):
             self._library.touch(path)
             self._refresh_library()
-        if self._controller.current_path == path and len(self._controller.collection.games) > 1:
-            self.statusBar().showMessage(
-                self._t("Loaded the first game; all game trees are preserved when saving"),
-                6000,
-            )
+            if len(self._controller.collection.games) > 1:
+                self._tree_dock.show()
+                self._tree_dock.raise_()
 
     def _save_sgf(self) -> None:
         if not self._controller.current_path:
@@ -1446,6 +1453,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self._variations.setEnabled(len(children) > 1)
         self._variations.blockSignals(False)
 
+    def _refresh_collection_selector(self) -> None:
+        selector = self._collection_selector
+        games = self._controller.collection.games
+        selector.setVisible(len(games) > 1)
+        if len(games) < 2:
+            return
+        selector.setAccessibleName(self._t("Games in this SGF"))
+        selector.setToolTip(self._t("Games in this SGF"))
+        selector.clear()
+        for index, root in enumerate(games, start=1):
+            title = self._t("Game {number} of {count}", number=index, count=len(games))
+            names = [value[0] for key in ("PB", "PW") if (value := root.values(key))]
+            detail = (root.values("GN") or [" · ".join(names)])[0]
+            selector.addItem(f"{title} — {detail}" if detail else title)
+        selector.setCurrentIndex(self._controller.game_index)
+
+    def _select_collection_game(self, index: int) -> None:
+        if not self._controller.select_game(index):
+            self._collection_selector.setCurrentIndex(self._controller.game_index)
+
     def _tree_node_selected(self, node) -> None:
         if node is self._controller.current_node:
             return
@@ -1462,6 +1489,16 @@ class MainWindow(QtWidgets.QMainWindow):
         return (self._controller.game, tuple(self._controller.root.values("KM")), tuple(self._controller.root.values("RU")))
 
     def _refresh(self) -> None:
+        if self._displayed_root is not self._controller.root:
+            self._displayed_root = self._controller.root
+            if self._reviewing or self._review_requested:
+                self._stop_game_review()
+            self._review_positions.clear()
+            self._review_results.clear()
+            self._review_drops.clear()
+            self._review_findings.clear()
+            self._analysis_graph.set_points([])
+        self._refresh_collection_selector()
         self.game = self._controller.game
         self.setWindowTitle("NightyGo" + (" *" if self._controller.isDirty else ""))
         position_changed = self._analysis_position != self._current_analysis_position()

@@ -104,6 +104,43 @@ class GameControllerTests(unittest.TestCase):
         self.assertEqual(len(root.children), 1)
         self.assertIs(root.children[0], second)
 
+    def test_switch_edit_and_save_all_games(self):
+        controller = GameController()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "collection.sgf"
+            path.write_text("(;SZ[9]GN[One];B[aa](;W[bb])(;W[cc]))(;SZ[13]GN[Two];B[dd])")
+            self.assertTrue(controller.load_sgf(path))
+            self.assertTrue(controller.previous())
+            self.assertTrue(controller.next(1))
+            selected = controller.current_node
+            self.assertTrue(controller.select_game(1))
+            self.assertFalse(controller.isDirty)
+            self.assertEqual(controller.boardSize, 13)
+            self.assertTrue(controller.play_at(5, 5))
+            self.assertTrue(controller.isDirty)
+            self.assertTrue(controller.select_game(0))
+            self.assertIs(controller.current_node, selected)
+            controller.set_current_comment("saved on variation")
+            self.assertTrue(controller.save_sgf())
+            saved = parse_sgf(path.read_text()).games
+            self.assertEqual(len(saved), 2)
+            self.assertEqual(saved[0].children[0].children[1].values("C"), ["saved on variation"])
+            self.assertEqual(saved[1].children[0].children[0].values("W"), ["ff"])
+            self.assertTrue(controller.select_game(1))
+            self.assertEqual(controller.moveCount, 2)
+            self.assertFalse(controller.isDirty)
+
+    def test_unplayable_collection_game_keeps_selected_game(self):
+        controller = GameController()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "collection.sgf"
+            path.write_text("(;SZ[9];B[aa])(;SZ[9];B[bb];W[bb])")
+            self.assertTrue(controller.load_sgf(path))
+            self.assertFalse(controller.select_game(1))
+            self.assertEqual(controller.game_index, 0)
+            self.assertEqual(controller.current_node.values("B"), ["aa"])
+            self.assertFalse(controller.isDirty)
+
     def test_recovery_round_trip_remains_unsaved(self) -> None:
         controller = GameController()
         controller.play_at(3, 3)

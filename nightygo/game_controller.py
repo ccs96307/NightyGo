@@ -37,6 +37,8 @@ class GameController(QtCore.QObject):
         super().__init__(parent)
         self.session = SgfGameSession.new_game()
         self.collection = SgfCollection([self.session.root])
+        self.game_index = 0
+        self._game_sessions = {0: self.session}
         self._current_path = ""
         self._last_error = ""
         self._saved_document = serialize_sgf(self.collection)
@@ -120,6 +122,8 @@ class GameController(QtCore.QObject):
     def new_game(self, board_size: int = 19) -> None:
         self.session = SgfGameSession.new_game(board_size)
         self.collection = SgfCollection([self.session.root])
+        self.game_index = 0
+        self._game_sessions = {0: self.session}
         self._current_path = ""
         self._saved_document = serialize_sgf(self.collection)
         self.filePathChanged.emit("")
@@ -190,11 +194,33 @@ class GameController(QtCore.QObject):
             return False
         self.collection = collection
         self.session = session
+        self.game_index = 0
+        self._game_sessions = {0: session}
         self._saved_document = serialize_sgf(collection)
         self._current_path = str(path)
         self.filePathChanged.emit(self._current_path)
         self._publish()
         logger.info("Opened SGF %s (%d game tree(s))", path, len(collection.games))
+        return True
+
+    def select_game(self, index: int) -> bool:
+        """Select a game in this document and retain each game's navigation cursor."""
+        if not 0 <= index < len(self.collection.games):
+            self._emit_error("No such game in the SGF collection")
+            return False
+        if index == self.game_index:
+            return True
+        session = self._game_sessions.get(index)
+        if session is None:
+            try:
+                session = SgfGameSession(self.collection.games[index], start_at_end=True)
+            except (SgfError, ValueError) as error:
+                self._emit_error(str(error))
+                return False
+            self._game_sessions[index] = session
+        self.session = session
+        self.game_index = index
+        self._publish()
         return True
 
     def save_sgf(self, path: str | Path | None = None) -> bool:
@@ -229,6 +255,8 @@ class GameController(QtCore.QObject):
             return False
         self.collection = collection
         self.session = session
+        self.game_index = 0
+        self._game_sessions = {0: session}
         self._current_path = ""
         self._saved_document = ""
         self.filePathChanged.emit("")

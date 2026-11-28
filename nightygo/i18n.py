@@ -23,6 +23,8 @@ _ROWS = (
     ("Settings", "Settings", "設定", "设置", "設定", "설정"),
     ("Preferences…", "Preferences…", "偏好設定…", "偏好设置…", "設定…", "환경 설정…"),
     ("AI Model Center…", "AI Model Center…", "AI 模型中心…", "AI 模型中心…", "AIモデルセンター…", "AI 모델 센터…"),
+    ("Games in this SGF", "Games in this SGF", "這份 SGF 中的對局", "此 SGF 中的对局", "このSGFの対局", "이 SGF의 대국"),
+    ("Game {number} of {count}", "Game {number} of {count}", "第 {number} 局，共 {count} 局", "第 {number} 局，共 {count} 局", "{count} 局中の第 {number} 局", "전체 {count}국 중 제{number}국"),
     ("Game Tree", "Game Tree", "棋譜樹", "棋谱树", "棋譜ツリー", "기보 트리"),
     ("AI Analysis", "AI Analysis", "AI 分析", "AI 分析", "AI解析", "AI 분석"),
     ("Configure KataGo…", "Configure KataGo…", "設定 KataGo…", "配置 KataGo…", "KataGo を設定…", "KataGo 설정…"),

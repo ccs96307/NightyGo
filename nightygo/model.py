@@ -11,6 +11,24 @@ Point = tuple[int, int]
 Board = tuple[tuple[int, ...], ...]
 
 
+# KataGo's named presets. Plain Chinese and the online OGS/KGS variant
+# use different ko rules. Unknown or absent RU keeps the desktop default.
+_RULE_ALIASES = {
+    "japanese": "japanese", "korean": "korean", "chinese": "chinese",
+    "chineseogs": "chinese-ogs", "chinesekgs": "chinese-ogs",
+    "aga": "aga", "bga": "bga", "french": "aga", "agabutton": "aga-button",
+    "nz": "new-zealand", "newzealand": "new-zealand", "tromptaylor": "tromp-taylor",
+    "ing": "ing", "goe": "ing", "stonescoring": "stone-scoring",
+    "ancientarea": "stone-scoring", "ancientterritory": "ancient-territory",
+}
+
+
+def canonical_rules(name: str) -> str:
+    """Return the KataGo preset corresponding to an SGF rules name."""
+    normalized = name.strip().casefold().replace("-", "").replace("_", "").replace(" ", "")
+    return _RULE_ALIASES.get(normalized, "")
+
+
 class IllegalMove(ValueError):
     """Raised when a move violates basic Go rules."""
 
@@ -22,6 +40,7 @@ class Move:
     color: int
     point: Point | None
     captured: tuple[Point, ...] = ()
+    self_captured: tuple[Point, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -44,12 +63,16 @@ class _Snapshot:
 
 
 class GoGame:
-    """A Go position with captures, suicide checks, simple ko, and passes."""
+    """A Go position with captures, ruleset-specific repetition checks, and passes."""
 
-    def __init__(self, size: int = 19) -> None:
+    def __init__(self, size: int = 19, rules: str = "") -> None:
         if size < 2 or size > 25:
             raise ValueError("Board size must be between 2 and 25")
         self.size = size
+        self.rules = canonical_rules(rules)
+        self._allow_self_capture = self.rules in {"new-zealand", "tromp-taylor", "ing"}
+        self._positional_ko = self.rules in {"chinese-ogs", "tromp-taylor", "ing"}
+        self._situational_ko = self.rules in {"aga", "bga", "aga-button", "new-zealand"}
         self._board: Board = tuple(tuple(EMPTY for _ in range(size)) for _ in range(size))
         self.to_play = BLACK
         self.captures = {BLACK: 0, WHITE: 0}
@@ -57,7 +80,7 @@ class GoGame:
         self.last_move: Move | None = None
         self.is_finished = False
         self._consecutive_passes = 0
-        self._position_history = [self._board]
+        self._position_history = [(self._board, self.to_play)]
         self._undo_stack: list[_Snapshot] = []
         self._redo_stack: list[Move] = []
 
@@ -69,7 +92,7 @@ class GoGame:
     @property
     def previous_board(self) -> Board | None:
         """Previous position in the current setup segment, for ko adjudication."""
-        return self._position_history[-2] if len(self._position_history) >= 2 else None
+        return self._position_history[-2][0] if len(self._position_history) >= 2 else None
 
     def fork(self) -> "GoGame":
         """Copy mutable game history; immutable boards and moves can be shared."""
@@ -84,7 +107,7 @@ class GoGame:
     def replay_position(self) -> ReplayPosition:
         """Return the move history rooted at the latest actual setup position."""
         move_count = len(self._position_history) - 1
-        return ReplayPosition(self._position_history[0], tuple(self.moves[len(self.moves) - move_count:]))
+        return ReplayPosition(self._position_history[0][0], tuple(self.moves[len(self.moves) - move_count:]))
 
     @property
     def can_undo(self) -> bool:
@@ -123,7 +146,7 @@ class GoGame:
         self.last_move = None
         self._consecutive_passes = 0
         self.is_finished = False
-        self._position_history = [self._board]
+        self._position_history = [(self._board, self.to_play)]
         self._undo_stack.clear()
         self._redo_stack.clear()
 
@@ -132,6 +155,7 @@ class GoGame:
         if color not in (BLACK, WHITE):
             raise ValueError("color must be BLACK or WHITE")
         self.to_play = color
+        self._position_history[-1] = (self._board, color)
 
     def _validate_setup_point(self, x: int, y: int) -> None:
         if not (0 <= x < self.size and 0 <= y < self.size):
@@ -164,23 +188,33 @@ class GoGame:
                 for stone_x, stone_y in group:
                     candidate[stone_y][stone_x] = EMPTY
 
-        _, own_liberties = self._group_and_liberties(candidate, (x, y))
+        own_group, own_liberties = self._group_and_liberties(candidate, (x, y))
+        self_captured = ()
         if not own_liberties:
-            raise IllegalMove("Suicide moves are not allowed")
+            if not self._allow_self_capture or len(own_group) == 1:
+                raise IllegalMove("Suicide moves are not allowed")
+            self_captured = tuple(sorted(own_group))
+            for sx, sy in self_captured:
+                candidate[sy][sx] = EMPTY
 
         new_board = tuple(tuple(row) for row in candidate)
-        if len(self._position_history) > 1 and new_board == self._position_history[-2]:
+        if self._positional_ko and any(new_board == position for position, _ in self._position_history):
+            raise IllegalMove("The move violates positional superko")
+        if self._situational_ko and (new_board, opponent) in self._position_history:
+            raise IllegalMove("The move violates situational superko")
+        if new_board == self.previous_board:
             raise IllegalMove("The move violates the simple ko rule")
 
-        move = Move(color, (x, y), tuple(sorted(captured)))
+        move = Move(color, (x, y), tuple(sorted(captured)), self_captured)
         self._undo_stack.append(self._snapshot())
         self._board = new_board
         self.to_play = opponent
         self.captures[color] += len(captured)
+        self.captures[opponent] += len(self_captured)
         self.moves.append(move)
         self.last_move = move
         self._consecutive_passes = 0
-        self._position_history.append(new_board)
+        self._position_history.append((new_board, self.to_play))
         self._redo_stack.clear()
         return move
 
@@ -195,7 +229,7 @@ class GoGame:
         self.to_play = self._opponent(self.to_play)
         self._consecutive_passes += 1
         self.is_finished = self._consecutive_passes >= 2
-        self._position_history.append(self._board)
+        self._position_history.append((self._board, self.to_play))
         self._redo_stack.clear()
         return move
 

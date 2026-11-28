@@ -37,9 +37,9 @@ class VariationPreview:
     def markers(self) -> list[list]:
         marks = {}
         for index, move in enumerate(self.moves[:self.step], 1):
-            for captured in move.captured:
+            for captured in (*move.captured, *move.self_captured):
                 marks.pop(captured, None)
-            if move.point is not None:
+            if move.point is not None and not move.self_captured:
                 x, y = move.point
                 dark = move.color == BLACK
                 marks[move.point] = [y*self.game.size+x, str(index), "#ffffff" if dark else "#17202c",

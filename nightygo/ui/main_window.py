@@ -549,7 +549,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _play_move_sounds(self) -> None:
         move = self.game.last_move
-        count = len(move.captured) if move is not None else 0
+        count = len(move.captured) + len(move.self_captured) if move is not None else 0
         if count and self._stone_sound.uses_cat_voice:
             self._capture_sound.play(count, cat_voice=True)
             return

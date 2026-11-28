@@ -93,9 +93,13 @@ class SgfGameSession:
         self.game = game
         return self.game
 
-    def _rebuild_game(self, path: list[SgfNode]) -> GoGame:
+    def apply_rules(self, value: str) -> None:
+        """Validate the active line under new rules before updating game info."""
+        self.game = self._rebuild_game(self.path, rules=value)
+
+    def _rebuild_game(self, path: list[SgfNode], rules: str | None = None) -> GoGame:
         size = _board_size(self.root)
-        game = GoGame(size=size)
+        game = GoGame(size=size, rules=(self.root.values("RU") or [""])[0] if rules is None else rules)
         handicap = self.root.values("HA")
         if handicap:
             try:

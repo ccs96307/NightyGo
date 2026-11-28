@@ -269,6 +269,9 @@ class GameController(QtCore.QObject):
         if not identifier or not identifier.isupper():
             self._emit_error(f"Invalid SGF property identifier: {identifier}")
             return
+        if identifier == "RU":
+            self.set_game_info({"RU": value})
+            return
         if value:
             self.session.root.properties[identifier] = [value]
         else:
@@ -282,6 +285,12 @@ class GameController(QtCore.QObject):
         if invalid is not None:
             self._emit_error(f"Unsupported game-info property: {invalid}")
             return
+        if "RU" in values and values["RU"].strip() != (self.root.values("RU") or [""])[0]:
+            try:
+                self.session.apply_rules(values["RU"].strip())
+            except (SgfError, ValueError) as error:
+                self._emit_error(str(error))
+                return
         for identifier, value in values.items():
             if value.strip():
                 self.session.root.properties[identifier] = [value.strip()]

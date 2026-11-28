@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from PySide6 import QtCore
 
-from nightygo.model import BLACK, ReplayPosition
+from nightygo.model import BLACK, ReplayPosition, canonical_rules
 
 logger = logging.getLogger(__name__)
 
@@ -258,11 +258,7 @@ class GtpEngine(QtCore.QObject):
             self.errorOccurred.emit("The GTP engine is not ready")
             return None
         size = len(replay.initial_board)
-        rules = rules.strip().casefold().replace(" ", "-")
-        # SGF RU is free text. Use the engine's original config for unrecognized descriptions.
-        if rules not in {"aga", "aga-button", "bga", "chinese", "chinese-ogs", "japanese", "korean",
-                         "new-zealand", "stone-scoring", "ancient-territory", "tromp-taylor"}:
-            rules = self._default_rules
+        rules = canonical_rules(rules) or self._default_rules
         target = (replay, komi, rules)
         commands = []
         start = 0

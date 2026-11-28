@@ -113,11 +113,11 @@ for (const [locale, values] of Object.entries({
   ko: {mimiMode:'Mimi 모드', mimiBoard:'Mimi · 크림과 발바닥', mimiStones:'Mimi · 검은 고양이와 흰 고양이'}
 })) Object.assign(I18N[locale], values);
 for (const [locale, values] of Object.entries({
-  'zh-Hant': {ruleMapToggle:'規則估算', deadStonesToggle:'疑似死子', aiMapToggle:'AI 領地', boardOverlayRule:'規則式面積估算：黑 {black} · 白 {white}（含貼目）', approxTerritoryLegend:'淡色虛線為近似勢力，深色實線為封閉領地', deadStoneLegend:'紅色叉號：疑似死子 {count} 串', deadSuggestionSummary:'規則建議 {count} 串疑似死子；請自行確認', deadSuggestionsHidden:'已隱藏疑似死子標記', deadSuggestionNone:'沒有找到符合條件的疑似死子', scoreEstimate:'規則式估算：黑 {black} · 白 {white} · {result}；疑似死子 {dead} 串', boardOverlayAi:'AI 預測領地', overlayHidden:'已關閉棋盤判斷圖層'},
-  'zh-Hans': {ruleMapToggle:'规则估算', deadStonesToggle:'疑似死子', aiMapToggle:'AI 领地', boardOverlayRule:'规则式面积估算：黑 {black} · 白 {white}（含贴目）', approxTerritoryLegend:'浅色虚线为近似势力，深色实线为封闭领地', deadStoneLegend:'红色叉号：疑似死子 {count} 串', deadSuggestionSummary:'规则建议 {count} 串疑似死子；请自行确认', deadSuggestionsHidden:'已隐藏疑似死子标记', deadSuggestionNone:'没有找到符合条件的疑似死子', scoreEstimate:'规则式估算：黑 {black} · 白 {white} · {result}；疑似死子 {dead} 串', boardOverlayAi:'AI 预测领地', overlayHidden:'已关闭棋盘判断图层'},
-  en: {ruleMapToggle:'Rule estimate', deadStonesToggle:'Dead stone hints', aiMapToggle:'AI map', boardOverlayRule:'Rule based area estimate · Black {black} · White {white}, komi included', approxTerritoryLegend:'Faint dashed marks are estimated influence; solid marks are enclosed territory', deadStoneLegend:'Red X: {count} likely dead group(s)', deadSuggestionSummary:'Rules suggest {count} likely dead group(s). Please confirm manually.', deadSuggestionsHidden:'Hidden dead stone suggestions', deadSuggestionNone:'No likely dead groups found', scoreEstimate:'Rule based estimate: Black {black} · White {white} · {result}; likely dead groups: {dead}', boardOverlayAi:'AI predicted ownership', overlayHidden:'Board overlays hidden'},
-  ja: {ruleMapToggle:'ルール推定', deadStonesToggle:'死に石候補', aiMapToggle:'AI領地', boardOverlayRule:'ルールによる地の推定：黒 {black} · 白 {white}（コミ込み）', approxTerritoryLegend:'薄い破線は勢力の推定、濃い実線は囲まれた地', deadStoneLegend:'赤い×：死に石候補 {count} 群', deadSuggestionSummary:'ルール上の死に石候補は {count} 群です。確認してください。', deadSuggestionsHidden:'死に石候補を非表示にしました', deadSuggestionNone:'死に石候補は見つかりませんでした', scoreEstimate:'ルールによる推定：黒 {black} · 白 {white} · {result}；死に石候補 {dead} 群', boardOverlayAi:'AI予測の領地', overlayHidden:'盤面の判定表示を閉じました'},
-  ko: {ruleMapToggle:'규칙 추정', deadStonesToggle:'사석 후보', aiMapToggle:'AI 영역', boardOverlayRule:'규칙 기반 집 추정: 흑 {black} · 백 {white}(덤 포함)', approxTerritoryLegend:'옅은 점선은 추정 세력, 진한 실선은 둘러싼 집입니다', deadStoneLegend:'빨간 X: 사석 후보 {count}그룹', deadSuggestionSummary:'규칙상 사석 후보 {count}그룹입니다. 직접 확인해 주세요.', deadSuggestionsHidden:'사석 후보 표시를 숨겼습니다', deadSuggestionNone:'사석 후보를 찾지 못했습니다', scoreEstimate:'규칙 기반 추정: 흑 {black} · 백 {white} · {result}; 사석 후보 {dead}그룹', boardOverlayAi:'AI 예상 영역', overlayHidden:'바둑판 판정 레이어를 닫았습니다'}
+  'zh-Hant': {ruleMapToggle:'規則估算', deadStonesToggle:'疑似死子', aiMapToggle:'AI 領地', boardOverlayRule:'規則式面積估算：黑 {black} · 白 {white}（含貼目）', approxTerritoryLegend:'淡色虛線為近似勢力，深色實線為封閉領地', deadStoneLegend:'紅色叉號：疑似死子 {count} 串', deadSuggestionSummary:'規則建議 {count} 串疑似死子；請自行確認', deadSuggestionsHidden:'已隱藏疑似死子標記', deadSuggestionNone:'沒有找到符合條件的疑似死子', scoreEstimate:'規則式估算：黑 {black} · 白 {white} · {result}；疑似死子 {dead} 串', boardOverlayAi:'AI 預測領地：黑白方塊表示歸屬，方塊越大把握越高', overlayHidden:'已關閉棋盤判斷圖層'},
+  'zh-Hans': {ruleMapToggle:'规则估算', deadStonesToggle:'疑似死子', aiMapToggle:'AI 领地', boardOverlayRule:'规则式面积估算：黑 {black} · 白 {white}（含贴目）', approxTerritoryLegend:'浅色虚线为近似势力，深色实线为封闭领地', deadStoneLegend:'红色叉号：疑似死子 {count} 串', deadSuggestionSummary:'规则建议 {count} 串疑似死子；请自行确认', deadSuggestionsHidden:'已隐藏疑似死子标记', deadSuggestionNone:'没有找到符合条件的疑似死子', scoreEstimate:'规则式估算：黑 {black} · 白 {white} · {result}；疑似死子 {dead} 串', boardOverlayAi:'AI 预测领地：黑白方块表示归属，方块越大把握越高', overlayHidden:'已关闭棋盘判断图层'},
+  en: {ruleMapToggle:'Rule estimate', deadStonesToggle:'Dead stone hints', aiMapToggle:'AI map', boardOverlayRule:'Rule based area estimate · Black {black} · White {white}, komi included', approxTerritoryLegend:'Faint dashed marks are estimated influence; solid marks are enclosed territory', deadStoneLegend:'Red X: {count} likely dead group(s)', deadSuggestionSummary:'Rules suggest {count} likely dead group(s). Please confirm manually.', deadSuggestionsHidden:'Hidden dead stone suggestions', deadSuggestionNone:'No likely dead groups found', scoreEstimate:'Rule based estimate: Black {black} · White {white} · {result}; likely dead groups: {dead}', boardOverlayAi:'AI ownership · larger black and white squares indicate more confidence', overlayHidden:'Board overlays hidden'},
+  ja: {ruleMapToggle:'ルール推定', deadStonesToggle:'死に石候補', aiMapToggle:'AI領地', boardOverlayRule:'ルールによる地の推定：黒 {black} · 白 {white}（コミ込み）', approxTerritoryLegend:'薄い破線は勢力の推定、濃い実線は囲まれた地', deadStoneLegend:'赤い×：死に石候補 {count} 群', deadSuggestionSummary:'ルール上の死に石候補は {count} 群です。確認してください。', deadSuggestionsHidden:'死に石候補を非表示にしました', deadSuggestionNone:'死に石候補は見つかりませんでした', scoreEstimate:'ルールによる推定：黒 {black} · 白 {white} · {result}；死に石候補 {dead} 群', boardOverlayAi:'AIの予測地：黒白の四角が大きいほど確信度が高い', overlayHidden:'盤面の判定表示を閉じました'},
+  ko: {ruleMapToggle:'규칙 추정', deadStonesToggle:'사석 후보', aiMapToggle:'AI 영역', boardOverlayRule:'규칙 기반 집 추정: 흑 {black} · 백 {white}(덤 포함)', approxTerritoryLegend:'옅은 점선은 추정 세력, 진한 실선은 둘러싼 집입니다', deadStoneLegend:'빨간 X: 사석 후보 {count}그룹', deadSuggestionSummary:'규칙상 사석 후보 {count}그룹입니다. 직접 확인해 주세요.', deadSuggestionsHidden:'사석 후보 표시를 숨겼습니다', deadSuggestionNone:'사석 후보를 찾지 못했습니다', scoreEstimate:'규칙 기반 추정: 흑 {black} · 백 {white} · {result}; 사석 후보 {dead}그룹', boardOverlayAi:'AI 예상 영역 · 흑백 사각형이 클수록 확신이 높음', overlayHidden:'바둑판 판정 레이어를 닫았습니다'}
 })) Object.assign(I18N[locale], values);
 let language = initialLanguage();
 const savedPrefs = readStore('ng.preferences', null);
@@ -1273,19 +1273,29 @@ function drawBoard() {
       const owner = ruleOwnershipMap[y * size + x];
       if (!owner || board[y]?.[x]) continue;
       const estimated = Math.abs(owner) > 1, color = owner > 0 ? BLACK : WHITE;
-      ctx.fillStyle = color === BLACK ? `rgba(40, 49, 63, ${estimated ? .12 : .30})` : `rgba(235, 139, 95, ${estimated ? .14 : .34})`;
-      ctx.beginPath(); ctx.arc(pad + x * step, pad + y * step, step * (estimated ? .2 : .28), 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = color === BLACK ? `rgba(21, 28, 40, ${estimated ? .26 : .46})` : `rgba(181, 91, 52, ${estimated ? .28 : .48})`;
-      ctx.lineWidth = Math.max(1, step * (estimated ? .018 : .025)); if (estimated) ctx.setLineDash([step * .06, step * .05]);
-      ctx.stroke(); ctx.setLineDash([]);
+      const ink = color === BLACK ? '#202a37' : '#fff9ed';
+      const halo = color === BLACK ? '#fff9ed' : '#202a37';
+      ctx.fillStyle = color === BLACK ? (estimated ? '#202a3740' : '#202a37bf') : (estimated ? '#fff9ed55' : '#fff9eddd');
+      ctx.beginPath(); ctx.arc(pad+x*step,pad+y*step,step*(estimated ? .19 : .25),0,2*Math.PI); ctx.fill();
+      if (estimated) ctx.setLineDash([step*.10,step*.07]);
+      ctx.lineWidth = Math.max(2,step*.075); ctx.strokeStyle = halo; ctx.stroke();
+      ctx.lineWidth = Math.max(1,step*.038); ctx.strokeStyle = ink; ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
   if (showAiOwnership && ownershipMap?.length === size * size) {
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const owner = ownershipMap[y * size + x];
-      if (Math.abs(owner) <= .2) continue;
-      ctx.fillStyle = owner > 0 ? `rgba(100,170,255,${Math.min(.48, Math.abs(owner) * .5)})` : `rgba(255,145,95,${Math.min(.48, Math.abs(owner) * .5)})`;
-      ctx.beginPath(); ctx.arc(pad + x * step, pad + y * step, step * .14, 0, Math.PI * 2); ctx.fill();
+      const confidence = Math.abs(owner);
+      if (confidence <= .2 || board[y][x]) continue;
+      // White-positive ownership comes from KataGo. Size conveys confidence
+      // without making low-confidence points disappear against a material.
+      const side = step*(.13+.22*confidence);
+      const left = pad+x*step-side/2, top = pad+y*step-side/2;
+      ctx.fillStyle = owner > 0 ? '#fff9ed' : '#202a37';
+      ctx.strokeStyle = owner > 0 ? '#202a37' : '#fff9ed';
+      ctx.lineWidth = Math.max(1,step*.04);
+      ctx.fillRect(left,top,side,side); ctx.strokeRect(left,top,side,side);
     }
   }
   const previewValid = $('#markup-tool')?.value === 'none' && pointer && pointer.x >= 0 && pointer.y >= 0 && pointer.x < size && pointer.y < size && !board[pointer.y]?.[pointer.x];
@@ -1317,9 +1327,13 @@ function drawBoard() {
     ctx.restore();
   }
   if (showDeadSuggestions && deadStoneMap?.length === size * size) {
-    ctx.save(); ctx.strokeStyle = prefs.theme === 'light' || prefs.theme === 'mimi' ? 'rgba(178,52,45,.9)' : 'rgba(255,120,119,.92)';
-    ctx.lineWidth = Math.max(2, step * .075); ctx.lineCap = 'round';
-    for (let y=0;y<size;y++) for(let x=0;x<size;x++) if(deadStoneMap[y*size+x]) { const cx=pad+x*step,cy=pad+y*step,r=step*.22;ctx.beginPath();ctx.moveTo(cx-r,cy-r);ctx.lineTo(cx+r,cy+r);ctx.moveTo(cx+r,cy-r);ctx.lineTo(cx-r,cy+r);ctx.stroke(); }
+    ctx.save(); ctx.lineCap = 'round';
+    for (let y=0;y<size;y++) for (let x=0;x<size;x++) if (deadStoneMap[y*size+x]) {
+      const cx=pad+x*step, cy=pad+y*step, r=step*.22;
+      ctx.beginPath(); ctx.moveTo(cx-r,cy-r); ctx.lineTo(cx+r,cy+r); ctx.moveTo(cx+r,cy-r); ctx.lineTo(cx-r,cy+r);
+      ctx.lineWidth = Math.max(3,step*.13); ctx.strokeStyle = '#fff6ed'; ctx.stroke();
+      ctx.lineWidth = Math.max(1.5,step*.07); ctx.strokeStyle = '#98262e'; ctx.stroke();
+    }
     ctx.restore();
   }
   candidateAnalysis.forEach((candidate, index) => {
@@ -1562,8 +1576,68 @@ function paintSphereLighting(ctx, x, y, radius) {
   ctx.beginPath(); ctx.arc(x, y, radius * .78, -38 * Math.PI / 180, -143 * Math.PI / 180, true); ctx.stroke();
   ctx.restore();
 }
-function drawMarkups(ctx,pad,space){const props=current?.props||{},n=boardSize(),ink=['wood','mimi'].includes(prefs.board)?'#70432f':'#e5dcff';ctx.save();ctx.lineWidth=Math.max(1.5,space*.07);ctx.strokeStyle=ink;ctx.fillStyle=ink;for(const key of ['LN','AR'])for(const value of props[key]||[]){try{const [from,to]=value.split(':');const [x1,y1]=decodePoint(from,n),[x2,y2]=decodePoint(to,n);const a={x:pad+x1*space,y:pad+y1*space},b={x:pad+x2*space,y:pad+y2*space};ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();if(key==='AR'){const angle=Math.atan2(b.y-a.y,b.x-a.x),r=space*.24;ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x-r*Math.cos(angle-.5),b.y-r*Math.sin(angle-.5));ctx.lineTo(b.x-r*Math.cos(angle+.5),b.y-r*Math.sin(angle+.5));ctx.closePath();ctx.fill()}}catch{}}
- for(const key of ['TR','SQ','CR','MA','LB'])for(const value of props[key]||[]){try{const coordinate=key==='LB'?value.slice(0,2):value,[x,y]=decodePoint(coordinate,n),cx=pad+x*space,cy=pad+y*space,r=space*.22;ctx.beginPath();if(key==='TR'){ctx.moveTo(cx,cy-r);ctx.lineTo(cx-r,cy+r);ctx.lineTo(cx+r,cy+r);ctx.closePath();ctx.stroke()}else if(key==='SQ'){ctx.strokeRect(cx-r,cy-r,r*2,r*2)}else if(key==='CR'){ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke()}else if(key==='MA'){ctx.moveTo(cx-r,cy-r);ctx.lineTo(cx+r,cy+r);ctx.moveTo(cx+r,cy-r);ctx.lineTo(cx-r,cy+r);ctx.stroke()}else{ctx.font=`600 ${space*.26}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(value.slice(3)||'A',cx,cy)}}catch{}}ctx.restore()}
+function drawMarkups(ctx, pad, step) {
+  const props = current?.props || {}, size = boardSize();
+  const darkInk = '#202a37', lightInk = '#fff8e8';
+  const paleBoard = prefs.board === 'wood' || prefs.board === 'mimi';
+  function inkFor(x, y) {
+    if (board[y][x] === BLACK) return lightInk;
+    if (board[y][x] === WHITE) return darkInk;
+    return paleBoard ? darkInk : lightInk;
+  }
+  // The outer stroke stays visible where an arrow crosses a stone or a grid
+  // line. A single foreground color cannot contrast with both ends.
+  function stroke(ink) {
+    ctx.strokeStyle = ink === darkInk ? lightInk : darkInk;
+    ctx.lineWidth = Math.max(2.8,step*.095);
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.3,step*.055);
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const key of ['LN','AR']) for (const value of props[key] || []) {
+    let from, to;
+    try {
+      const points = value.split(':');
+      from = decodePoint(points[0],size); to = decodePoint(points[1],size);
+    } catch { continue; }
+    const ax = pad+from[0]*step, ay = pad+from[1]*step;
+    const bx = pad+to[0]*step, by = pad+to[1]*step, ink = inkFor(...to);
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); stroke(ink);
+    if (key === 'AR') {
+      const angle = Math.atan2(by-ay,bx-ax), r = step*.23;
+      ctx.beginPath(); ctx.moveTo(bx,by);
+      ctx.lineTo(bx-r*Math.cos(angle-.5), by-r*Math.sin(angle-.5));
+      ctx.lineTo(bx-r*Math.cos(angle+.5), by-r*Math.sin(angle+.5)); ctx.closePath();
+      stroke(ink); ctx.fillStyle = ink; ctx.fill();
+    }
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold '+Math.round(step*.38)+'px sans-serif';
+  for (const key of ['TR','SQ','CR','MA','LB']) for (const value of props[key] || []) {
+    let point;
+    try { point = decodePoint(key === 'LB' ? value.slice(0,2) : value,size); }
+    catch { continue; }
+    const [x,y] = point, cx = pad+x*step, cy = pad+y*step, r = step*.22;
+    const ink = inkFor(x,y);
+    if (key === 'LB') {
+      const text = value.slice(3) || 'A';
+      ctx.lineWidth = Math.max(2,step*.075);
+      ctx.strokeStyle = ink === darkInk ? lightInk : darkInk;
+      ctx.strokeText(text,cx,cy); ctx.fillStyle = ink; ctx.fillText(text,cx,cy);
+      continue;
+    }
+    ctx.beginPath();
+    if (key === 'TR') { ctx.moveTo(cx,cy-r); ctx.lineTo(cx-r,cy+r); ctx.lineTo(cx+r,cy+r); ctx.closePath(); }
+    else if (key === 'SQ') ctx.rect(cx-r,cy-r,2*r,2*r);
+    else if (key === 'CR') ctx.arc(cx,cy,r,0,2*Math.PI);
+    else { ctx.moveTo(cx-r,cy-r); ctx.lineTo(cx+r,cy+r); ctx.moveTo(cx+r,cy-r); ctx.lineTo(cx-r,cy+r); }
+    stroke(ink);
+  }
+  ctx.restore();
+}
 function addMarkup(x,y){const key=$('#markup-tool').value;if(key==='none')return false;const point=String.fromCharCode(97+x)+String.fromCharCode(97+y),property=current.props[key]||[],label=$('#markup-label').value.trim()||'A';if(key==='LN'||key==='AR'){if(!pendingLinePoint){pendingLinePoint=point;toast(tr('lineSecondPoint'));return true}const value=`${pendingLinePoint}:${point}`;pendingLinePoint=null;property.push(value);current.props[key]=property;dirty=true;refresh();return true}const value=key==='LB'?`${point}:${label}`:point,index=property.findIndex(v=>key==='LB'?v.slice(0,2)===point:v===point);if(index>=0)property.splice(index,1);else property.push(value);if(property.length)current.props[key]=property;else delete current.props[key];dirty=true;refresh();return true}
 function boardPoint(clientX,clientY){const r=$('#go-board').getBoundingClientRect(),n=boardSize(),pad=r.width*.063,space=(r.width-pad*2)/(n-1);const x=Math.round((clientX-r.left-pad)/space),y=Math.round((clientY-r.top-pad)/space);return {x,y,distance:Math.hypot(clientX-r.left-(pad+x*space),clientY-r.top-(pad+y*space)),n}}
 function isCatSound(){return ['meow','meow2','meow3'].includes(prefs.sound)}

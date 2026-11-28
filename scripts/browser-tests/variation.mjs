@@ -33,7 +33,21 @@ try {
   await page.click('#analyze-position');
   await page.waitForFunction(() => [...document.querySelectorAll('.candidate-search-visits')]
     .some(node => parseInt(node.textContent, 10) >= 12));
+  await page.locator('.candidate-row[data-best][data-evaluated]').waitFor();
   await page.click('#analyze-position');
+  const best = page.locator('.candidate-row[data-best]');
+  assert.equal(await best.count(), 1);
+  assert.equal(await best.locator('.candidate-rank').evaluate(el => getComputedStyle(el).outlineColor), 'rgb(10, 200, 250)');
+  assert.match(await best.locator('.candidate-loss').textContent(), /[0-9.]+ pts lost/);
+  assert.equal(await page.textContent('#winrate-label'), 'Black win rate');
+  assert.match(await page.textContent('#visits'), /main search visits/);
+  assert.ok(await page.locator('#go-board').evaluate(canvas => {
+    const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 10 && pixels[i+1] === 200 && pixels[i+2] === 250) return true;
+    }
+    return false;
+  }), 'The board must paint the searched best move’s cyan ring');
   const studied = page.locator('.candidate-row').filter({has:page.locator('.candidate-search-visits', {hasText:/\d+ visits/})});
   let candidate;
   for (const row of await studied.all()) {
@@ -68,6 +82,7 @@ try {
     && document.querySelector('#turn-label').textContent.includes('White')
     && document.querySelector('.candidate-winrate')?.textContent.includes('%'));
   assert.equal(await page.getAttribute('#analyze-position', 'aria-pressed'), 'true');
+  assert.equal(await page.textContent('#winrate-label'), 'White win rate');
   assert.deepEqual(errors, []);
   console.log('PASS candidate touch preview, board replay, SGF isolation and analysis after playing');
 } finally {

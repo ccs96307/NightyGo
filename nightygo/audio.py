@@ -19,6 +19,9 @@ class StonePlacementSound:
         "Go stone · wooden board 3": "go_stone_03.wav",
         "Go stone · thin board 1": "go_stone_04.wav",
         "Go stone · thin board 2": "go_stone_05.wav",
+        "Mimi · Meow": "cat_meow.wav",
+        "Mimi · Chirp": "cat_meow_2.wav",
+        "Mimi · Short meow": "cat_meow_3.wav",
     }
 
     def __init__(self, parent=None):
@@ -51,6 +54,10 @@ class StonePlacementSound:
     @property
     def selected_sound(self):
         return self._selected_sound
+
+    @property
+    def uses_cat_voice(self) -> bool:
+        return self.SOUND_FILES[self._selected_sound].startswith("cat_")
 
     def play(self, name=None):
         """Play the selected sound, queueing one play while it loads."""
@@ -93,7 +100,9 @@ class StoneCaptureSound:
         self._effects = {}
         self._pending_play: set[str] = set()
         assets = Path(__file__).parent / "assets"
-        for band, filename in self.SOUND_FILES.items():
+        files = dict(self.SOUND_FILES)
+        files.update({f"cat_{band}": "cat_" + filename for band, filename in self.SOUND_FILES.items()})
+        for band, filename in files.items():
             effect = QSoundEffect(parent)
             self._effects[band] = effect
             effect.setVolume(0.52)
@@ -117,8 +126,10 @@ class StoneCaptureSound:
     def available_sounds(cls) -> tuple[str, ...]:
         return tuple(cls.SOUND_FILES)
 
-    def play(self, captured_count: int) -> None:
+    def play(self, captured_count: int, *, cat_voice: bool = False) -> None:
         band = self.band_for_count(captured_count)
+        if band and cat_voice:
+            band = f"cat_{band}"
         effect = self._effects.get(band)
         if effect is None:
             return

@@ -493,11 +493,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self._play_move_sounds()
 
     def _play_move_sounds(self) -> None:
-        self._stone_sound.play()
         move = self.game.last_move
-        if move is not None and move.captured:
-            captured_count = len(move.captured)
-            QtCore.QTimer.singleShot(90, lambda count=captured_count: self._capture_sound.play(count))
+        count = len(move.captured) if move is not None else 0
+        if count and self._stone_sound.uses_cat_voice:
+            self._capture_sound.play(count, cat_voice=True)
+            return
+        self._stone_sound.play()
+        if count:
+            QtCore.QTimer.singleShot(90, self, lambda: self._capture_sound.play(count))
 
     def _undo(self) -> None:
         self._controller.undo()

@@ -19,15 +19,18 @@ Open `http://localhost:8000`. WebGPU and offline caching require HTTPS or localh
 - FF[4] SGF collection import/export, game selection, variation trees, and node properties.
 - Game metadata and current-node comments.
 - Browser-local game library, search, automatic recovery, and offline asset caching.
-- Light/dark theme, placement and capture sounds, font size, board/stone materials, and motion preferences.
+- Light, dark and Mimi themes, stone and cat sounds, font size, board/stone materials, and motion preferences.
 - Traditional and Simplified Chinese, English, Japanese, and Korean.
-- KataGo WASM model loading, WebGPU/CPU inference, candidate moves, win rate/score lead, ownership overlay, MCTS moves, and main-line review.
+- KataGo WebGPU/CPU analysis with a persistent MCTS tree, candidate win rates, principal variations and an ownership overlay. Following a searched continuation reuses its subtree.
+- Tap a candidate on the board or in AI Studio to step through its numbered moves. The arrows and Escape control the preview. **Play candidate** adds its first move to the active game.
+- Start full-game review on any variation. Click the win-rate chart or move the slider to visit a position. Cancelling a review preserves its completed points.
+- Promote a variation to the main line, remove a branch and undo tree edits. Rule scoring marks possible seki, immediate ko and unsettled liberties separately.
 - AI Model Config with official light, balanced, and latest model download links plus an approximate memory recommendation. On GitHub Pages, select a model to download, install and load it directly. Local development checkouts can import a .bin.gz file.
 - WebGPU/device detection, PWA offline cache, and SGF parser unit tests.
 
 ## Limits
 
-The browser engine uses single-threaded MCTS, so it is slower than desktop KataGo's multithreaded search. WebGPU depends on the browser, GPU driver, and secure context (HTTPS/localhost); otherwise CPU inference may be slow. The Pages build bundles three pinned networks with the site. A local checkout includes the engine and can load a network through the file picker. Memory recommendations are approximate. AI search supports standard handicap positions with two or more initial black stones; it does not support AW/AE setup positions or later edited boards. Full-game review analyzes the main line and is capped at 250 moves. Browser data is local; export SGF backups before clearing site data.
+The browser engine uses single-threaded MCTS, so it is slower than desktop KataGo's multithreaded search. WebGPU depends on the browser, GPU driver, and secure context (HTTPS/localhost); otherwise CPU inference may be slow. The Pages build bundles three pinned networks with the site. A local checkout includes the engine and can load a network through the file picker. Memory recommendations are approximate. SGF setups (AB, AW and AE) establish a diagram. Moves and passes after that diagram supply the engine’s ko history. A setup containing a chain with no liberties cannot be analyzed. Rule territory uses an area estimate, and complex unsettled fights still need review. Browser data is local; export SGF backups before clearing site data.
 
 Run tests with `node --test web/tests/*.test.js`. Rebuild the browser engine with `EMSDK_DIR=/path/to/emsdk bash scripts/build-web-engine.sh`; this requires Emscripten 7.0.1, Eigen 3, and network access for the WebGPU build port. The GitHub Pages workflow builds and deploys the static app.
 

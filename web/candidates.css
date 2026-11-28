@@ -1,0 +1,28 @@
+/* Use the same point-loss swatch in the move list and on the board. */
+.candidate-row {
+  grid-template-areas: "rank coordinate visits win" "rank loss visits win";
+  row-gap: 0;
+}
+.candidate-rank { grid-area: rank; }
+.candidate-coordinate { grid-area: coordinate; align-self: end; font-weight: 750; }
+.candidate-search-visits { grid-area: visits; }
+.candidate-winrate { grid-area: win; }
+.candidate-loss { grid-area: loss; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+body .candidate-row[data-evaluated] .candidate-rank {
+  border-radius: 50%;
+  background: var(--mark-color);
+  color: var(--mark-ink);
+}
+.candidate-row[data-best] .candidate-rank {
+  outline: 2px solid var(--best-ring);
+  outline-offset: 1px;
+}
+.candidate-key { margin: 0 0 .55rem; color: var(--muted); font-size: .78rem; }
+.candidate-key summary { cursor: pointer; width: fit-content; padding-block: .25rem; }
+.candidate-key p { margin: .25rem 0; }
+.loss-bands { display: flex; flex-wrap: wrap; gap: .3rem .8rem; font-variant-numeric: tabular-nums; }
+.loss-bands span { display: inline-flex; align-items: center; gap: .28rem; white-space: nowrap; }
+.loss-bands i {
+  width: .72rem; height: .72rem; border-radius: 50%; background: var(--mark-color);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 16%);
+}

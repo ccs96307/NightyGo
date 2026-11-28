@@ -22,6 +22,7 @@ Open `http://localhost:8000`. WebGPU and offline caching require HTTPS or localh
 - Light, dark and Mimi themes, stone and cat sounds, font size, board/stone materials, and motion preferences.
 - Traditional and Simplified Chinese, English, Japanese, and Korean.
 - KataGo WebGPU/CPU analysis with a persistent MCTS tree, candidate win rates, principal variations and an ownership overlay. Following a searched continuation reuses its subtree.
+- Candidate colors use KaTrain’s expected point-loss bands. A cyan ring marks the engine’s first choice and smaller dots indicate lightly explored moves. The list shows the moving player’s win rate, expected points lost and visits.
 - Tap a candidate on the board or in AI Studio to step through its numbered moves. The arrows and Escape control the preview. **Play candidate** adds its first move to the active game.
 - Start full-game review on any variation. Click the win-rate chart or move the slider to visit a position. Cancelling a review preserves its completed points.
 - Promote a variation to the main line, remove a branch and undo tree edits. Rule scoring marks possible seki, immediate ko and unsettled liberties separately.

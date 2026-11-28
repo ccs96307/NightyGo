@@ -1,3 +1,4 @@
+import {candidateMark, drawCandidateMark, POINT_LOSS_BANDS, TOP_MOVE_RING} from './candidate-marks.js';
 import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
@@ -130,12 +131,47 @@ const engineRequestCancels = new Map();
 let exclusiveAiAction = false;
 let ownershipEnabled = true;
 let analyzedKomi = null;
-let modelBackendGpu=false,modelVersion=null,lastAnalysisScore=0,analysisOutputType='position',reviewSession=null,aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],candidateAnalysisRounds=0,selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
+let modelBackendGpu=false,modelVersion=null,analysisOutputType='position',reviewSession=null,aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],candidateAnalysisRounds=0,selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
 const skyStartedAt = performance.now() / 1000;
 const treePan = {x:0, y:0, width:320, height:240, root:null, dragging:false, moved:false, lastX:0, lastY:0};
 let modelProgressMode=null;
 const {putModelChunked, getModel, listModels} = createModelStorage(tr);
 let variationPreview = null;
+let rootEvaluation = null;
+const candidateTerms = {
+  'zh-Hant': ['{side}勝率', '{side}領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目。青色外圈是引擎首選，小圓點表示搜尋次數較少。', '首選', '候選手 · {side}勝率', '主搜尋 {visits} 次'],
+  'zh-Hans': ['{side}胜率', '{side}领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目。青色外圈是引擎首选，小圆点表示搜索次数较少。', '首选', '候选手 · {side}胜率', '主搜索 {visits} 次'],
+  en: ['{side} win rate', '{side} leads by {score}', 'Even', '{loss} pts lost', 'Candidate colors', 'Colors show expected points lost. A cyan ring marks the engine’s first choice. Small dots have fewer visits.', 'Top move', 'Candidates · {side} win rate', '{visits} main search visits'],
+  ja: ['{side}の勝率', '{side}が {score} 目リード', '互角', '{loss} 目損', '候補手の色', '色は予測される損目を示します。水色の輪はエンジンの第一候補、小さい丸は探索回数の少ない手です。', '第一候補', '候補手 · {side}の勝率', '主探索 {visits} 回'],
+  ko: ['{side} 승률', '{side} {score}집 우세', '호각', '{loss}집 손실', '후보 수 색상', '색은 예상 집 손실을 나타냅니다. 청록색 테두리는 엔진의 첫 추천 수이고, 작은 점은 탐색 횟수가 적은 수입니다.', '첫 추천 수', '후보 수 · {side} 승률', '주 탐색 {visits}회'],
+};
+for (const [locale, [sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits]] of Object.entries(candidateTerms)) {
+  Object.assign(I18N[locale], {sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits});
+}
+
+function renderPositionMetrics() {
+  if (!rootEvaluation) return;
+  const {winrate, scoreLead} = rootEvaluation;
+  const side = tr(toPlay === BLACK ? 'black' : 'white');
+  $('#winrate-label').textContent = tr('sideWinrate', {side});
+  $('#candidate-heading').textContent = tr('candidateSideRates', {side});
+  $('#winrate').textContent = Number.isFinite(winrate) ? (winrate * 100).toFixed(1) + '%' : '—';
+  const lead = Math.abs(scoreLead).toFixed(1);
+  const leadingPlayer = scoreLead >= 0 ? toPlay : 3 - toPlay;
+  const leader = tr(leadingPlayer === BLACK ? 'black' : 'white');
+  $('#score-lead').textContent = !Number.isFinite(scoreLead) ? '—'
+    : Number(lead) === 0 ? tr('evenScore') : tr('sideLeads', {side:leader, score:lead});
+}
+
+function emptyCandidate(loc) { return {loc, winrate:null, scoreLead:null, visits:0}; }
+function markFor(candidate) {
+  const size = boardSize();
+  const point = String.fromCharCode(97 + candidate.loc % size, 97 + Math.floor(candidate.loc / size));
+  const key = toPlay === BLACK ? 'B' : 'W';
+  const existing = current.children.some(node => node.props[key]?.[0] === point);
+  return candidateMark(rootEvaluation?.scoreLead, candidate, rootEvaluation?.bestLoc, existing);
+}
+
 const variationStrings = {
   'zh-Hant': ['AI 變化', '上一步', '下一步', '下這一手', '返回實戰'],
   'zh-Hans': ['AI 变化', '上一步', '下一步', '下这一手', '返回实战'],
@@ -197,6 +233,7 @@ function clearPositionAnalysis() {
   ownershipMap = null;
   showAiOwnership = false;
   candidateAnalysis = [];
+  rootEvaluation = null;
   candidateAnalysisRounds = 0;
   selectedCandidateLoc = null;
   $('#analysis-results').hidden = true;
@@ -235,7 +272,7 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
         setModelLoadingStatus(data.stage);
         return;
       }
-      if (['analysisProgress', 'analysisCandidate', 'analysisRound'].includes(data.type)) {
+      if (['analysisProgress', 'analysisCandidate', 'analysisRound', 'analysisRoot'].includes(data.type)) {
         onAnalysisUpdate?.(data);
         return;
       }
@@ -266,10 +303,17 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
 }
 
 function updateCandidateSearch(data) {
-  if (data.type === 'analysisCandidate') {
-    if (Number.isFinite(data.rootWinrate)) $('#winrate').textContent = `${(data.rootWinrate * 100).toFixed(1)}%`;
-    candidateAnalysis = candidateAnalysis.map(c => c.loc === data.candidate.loc ? data.candidate : c)
-      .sort((a, b) => (b.winrate ?? -1) - (a.winrate ?? -1));
+  if (data.type === 'analysisRoot') {
+    rootEvaluation = {winrate:data.rootWinrate, scoreLead:data.rootScoreLead, bestLoc:data.rootBestLoc, visits:data.rootVisits};
+    const known = new Map(candidateAnalysis.map(item => [item.loc, item]));
+    const priority = new Map(data.rootOrder.map((loc, i) => [loc, i]));
+    candidateAnalysis = data.candidateLocs.map(loc => known.get(loc) || emptyCandidate(loc))
+      .sort((a,b) => (priority.get(a.loc) ?? priority.size) - (priority.get(b.loc) ?? priority.size));
+    renderPositionMetrics();
+    renderCandidates();
+    drawBoard();
+  } else if (data.type === 'analysisCandidate') {
+    candidateAnalysis = candidateAnalysis.map(item => item.loc === data.candidate.loc ? data.candidate : item);
     renderCandidates();
     drawBoard();
   } else {
@@ -397,7 +441,25 @@ async function loadSelectedModel({automatic=false,id=$('#model-select').value}={
 // The native rule-specific legality mask already includes ko, superko, suicide and pass.
 function legalCandidates(candidates) { return candidates.slice(0, 8); }
 function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
-function updateCandidateVisitSummary(){const completed=candidateAnalysis.filter(candidate=>candidate.winrate!==null);const visits=completed.reduce((sum,candidate)=>sum+candidate.visits,0);$('#visits').textContent=completed.length?tr('candidateSearchSummary',{candidates:completed.length,visits,rounds:candidateAnalysisRounds}):candidateAnalysis.length?`0 / ${candidateAnalysis.length}`:tr('neuralInference')}
+function updateCandidateVisitSummary() {
+  const completed = candidateAnalysis.filter(item => item.visits > 0);
+  if (!completed.length && !rootEvaluation?.visits) {
+    $('#visits').textContent = candidateAnalysis.length ? '0 / ' + candidateAnalysis.length : tr('neuralInference');
+    return;
+  }
+  const main = tr('mainSearchVisits', {visits:rootEvaluation?.visits || 0});
+  const probes = tr('candidateSearchSummary', {candidates:completed.length, visits:completed.reduce((n,c) => n+c.visits, 0), rounds:candidateAnalysisRounds});
+  $('#visits').textContent = main + ' · ' + probes;
+}
+const lossKey = document.querySelector('.loss-bands');
+for (const {range,color} of [...POINT_LOSS_BANDS].reverse()) {
+  const item = document.createElement('span');
+  const dot = document.createElement('i');
+  dot.setAttribute('aria-hidden', 'true');
+  dot.style.setProperty('--mark-color', color);
+  item.append(dot, range);
+  lossKey.append(item);
+}
 function updateBoardCandidateCallout() {
   refreshVariationControls();
   const callout = $('#analysis-board-callout');
@@ -421,7 +483,7 @@ function renderCandidates() {
       row.setAttribute('role', 'button');
       row.tabIndex = 0;
       row.dataset.candidateLoc = candidate.loc;
-      for (const field of ['rank', 'coordinate', 'search-visits', 'winrate']) {
+      for (const field of ['rank', 'coordinate', 'search-visits', 'winrate', 'loss']) {
         const span = document.createElement('span');
         span.className = 'candidate-' + field;
         row.append(span);
@@ -441,11 +503,22 @@ function renderCandidates() {
       };
     }
     existing.delete(candidate.loc);
+    const mark = markFor(candidate);
+    row.toggleAttribute('data-best', mark.best);
+    row.toggleAttribute('data-evaluated', !!mark.band);
+    if (mark.band) {
+      row.style.setProperty('--mark-color', mark.band.color);
+      row.style.setProperty('--mark-ink', mark.band.ink);
+    }
+    if (mark.best) row.style.setProperty('--best-ring', TOP_MOVE_RING);
+
     row.classList.toggle('selected', candidate.loc === selectedCandidateLoc);
     row.setAttribute('aria-pressed', String(candidate.loc === selectedCandidateLoc));
     const values = [String(index+1), candidateName(candidate.loc),
       candidate.visits ? tr('candidateVisits', {visits:candidate.visits}) : '—',
-      candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%'];
+      candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%',
+      mark.loss === null ? '—' : tr('pointsLost', {loss:mark.loss.toFixed(1)})];
+    row.setAttribute('aria-label', [...(mark.best ? [tr('bestMove')] : []), ...values].join(' · '));
     values.forEach((value, field) => {
       if (row.children[field].textContent !== value) row.children[field].textContent = value;
     });
@@ -466,10 +539,10 @@ async function analyzePositionPass(runId){
   const moves=movesForPath(),initial=await engineRequest('analyze',{moves,toPlay:targetPlayer,komi:targetKomi});
   if(!analysisActive||runId!==analysisRunId||current!==target||board!==targetBoard||toPlay!==targetPlayer||gameKomi()!==targetKomi)return;
   const top=legalCandidates(initial.candidates),config=storedAiConfig()||DEFAULT_AI_CONFIG;
-  analyzedNode=target;analyzedBoard=targetBoard;analyzedKomi=targetKomi;analysisOutputType='position';lastAnalysisScore=initial.value[4];ownershipMap=initial.ownership;showAiOwnership=ownershipEnabled && Boolean(ownershipMap?.length);updateOverlayToggles();
-  candidateAnalysis=top.map(candidate=>({loc:candidate.loc,score:candidate.score,winrate:null,visits:0}));selectedCandidateLoc=null;drawBoard();$('#ai-empty').hidden=true;$('#analysis-results').hidden=false;
-  updateCandidateVisitSummary();const win=initial.value[toPlay===WHITE?0:1];$('#winrate').textContent=`${(win*100).toFixed(1)}%`;
-  $('#score-lead').textContent=tr('scoreLeadWhite',{score:`${initial.value[4]>=0?'+':''}${initial.value[4].toFixed(1)}`});renderCandidates();
+  analyzedNode=target;analyzedBoard=targetBoard;analyzedKomi=targetKomi;analysisOutputType='position';ownershipMap=initial.ownership;showAiOwnership=ownershipEnabled && Boolean(ownershipMap?.length);updateOverlayToggles();
+  rootEvaluation = {winrate:initial.value[targetPlayer === WHITE ? 0 : 1], scoreLead:initial.value[4] * (targetPlayer === WHITE ? 1 : -1), bestLoc:null, visits:0};
+  candidateAnalysis=top.map(candidate=>emptyCandidate(candidate.loc));selectedCandidateLoc=null;drawBoard();$('#ai-empty').hidden=true;$('#analysis-results').hidden=false;
+  updateCandidateVisitSummary();renderPositionMetrics();renderCandidates();
   if(!top.length)return;
   const result=await engineRequest('analyzeCandidates',{moves,toPlay:targetPlayer,komi:targetKomi,candidateLocs:top.map(candidate=>candidate.loc),visits:config.searchVisits,maxSearchTimeMs:config.maxSearchTimeMs,continuous:true}, data => {
     if (analysisActive && runId === analysisRunId) updateCandidateSearch(data);
@@ -698,7 +771,7 @@ for(const [locale,values] of Object.entries({
   ja:{downloadProgressSteps:'モデルのインストール状況',modelProgressBar:'モデルのインストール状況',downloadStepConnect:'モデル配信元に接続',downloadStepTransfer:'モデルをダウンロード',downloadStepStorage:'ブラウザーに保存',downloadStepLoad:'AIエンジンを読み込み',downloadConnected:'接続しました。モデルをダウンロードしています…',downloadProgressIndeterminate:'ファイルサイズが不明なため、ダウンロード中の表示を続けます。',storageProgress:'保存済み {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} バッチ',modelStorageIncomplete:'ローカルモデルデータが不完全です。もう一度ダウンロードしてください。'},
   ko:{downloadProgressSteps:'모델 설치 진행 상황',modelProgressBar:'모델 설치 진행 상황',downloadStepConnect:'모델 서버 연결',downloadStepTransfer:'모델 다운로드',downloadStepStorage:'브라우저 저장 공간에 쓰기',downloadStepLoad:'AI 엔진 불러오기',downloadConnected:'연결되었습니다. 모델을 다운로드합니다…',downloadProgressIndeterminate:'파일 크기를 알 수 없어 다운로드 진행 애니메이션을 표시합니다.',storageProgress:'저장됨 {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} 묶음',modelStorageIncomplete:'로컬 모델 데이터가 불완전합니다. 다시 다운로드해 주세요.'}
 }))Object.assign(I18N[locale],values);
-function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();$('#score-lead').textContent=tr('scoreLeadWhite',{score:`${lastAnalysisScore>=0?'+':''}${lastAnalysisScore.toFixed(1)}`});renderCandidates()}else{renderReviewResults()}}}
+function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();renderPositionMetrics();renderCandidates()}else{renderReviewResults()}}}
 function updateModelStepper(active,completeThrough=({connect:-1,download:0,save:1,load:2,complete:3}[active]??-1)){
   const steps=document.querySelectorAll('#model-progress-steps li');
   steps.forEach((step,index)=>{const state=index<=completeThrough?'complete':step.dataset.step===active?'active':'pending';step.dataset.state=state;if(state==='active')step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');step.querySelector('.step-indicator').textContent=state==='complete'?'✓':String(index+1)});
@@ -1250,7 +1323,11 @@ function drawBoard() {
     for (let y=0;y<size;y++) for(let x=0;x<size;x++) if(deadStoneMap[y*size+x]) { const cx=pad+x*step,cy=pad+y*step,r=step*.22;ctx.beginPath();ctx.moveTo(cx-r,cy-r);ctx.lineTo(cx+r,cy+r);ctx.moveTo(cx+r,cy-r);ctx.lineTo(cx-r,cy+r);ctx.stroke(); }
     ctx.restore();
   }
-  if(candidateAnalysis.length){ctx.save();const dpr=window.devicePixelRatio||1,cellCss=step/dpr,smallBoard=cellCss<34;ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`800 ${Math.max(11,Math.min(16,cellCss*(smallBoard ? .3 : .29)))*dpr}px Manrope, sans-serif`;candidateAnalysis.forEach((candidate,index)=>{if(candidate.loc>=size*size||candidate.winrate===null)return;const x=pad+(candidate.loc%size)*step,y=pad+Math.floor(candidate.loc/size)*step,selected=candidate.loc===selectedCandidateLoc;ctx.fillStyle=selected?'rgba(13,29,47,.96)':'rgba(13,21,36,.92)';ctx.strokeStyle=selected||index===0?'#8debd4':'#a7c5ff';ctx.lineWidth=Math.max(2,step*(selected ? .06 : .045));ctx.beginPath();ctx.arc(x,y,step*(smallBoard ? .32 : .41),0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#f4f7ff';ctx.fillText(smallBoard?String(index+1):`${(candidate.winrate*100).toFixed(1)}%`,x,y)});ctx.restore()}
+  candidateAnalysis.forEach((candidate, index) => {
+    if (candidate.loc >= size * size || !Number.isFinite(candidate.winrate)) return;
+    drawCandidateMark(ctx, pad + candidate.loc % size * step, pad + Math.floor(candidate.loc / size) * step,
+      step, window.devicePixelRatio || 1, candidate, index + 1, markFor(candidate));
+  });
   drawMarkups(ctx, pad, step);
   if (last && !last.pass && board[last.y][last.x] === last.color) {
     const x = pad + last.x * step, y = pad + last.y * step;
@@ -1258,7 +1335,7 @@ function drawBoard() {
     ctx.lineWidth = Math.max(1.2, width * .0024);
     ctx.beginPath(); ctx.arc(x, y, step * .19, 0, Math.PI * 2); ctx.stroke();
   }
-  if (previewValid) {
+  if (previewValid && !candidateAnalysis.some(item => item.loc === pointer.y * size + pointer.x && item.winrate != null)) {
     ctx.save();
     ctx.globalAlpha = pointer.touchPreview ? .28 : .46;
     paintStone(ctx, pad + pointer.x * step, pad + pointer.y * step, step * .455, toPlay);

@@ -140,6 +140,7 @@ _ROWS = (
     ("Game tags", "Game tags", "棋譜標籤", "棋谱标签", "棋譜タグ", "기보 태그"),
     ("Comma separated tags", "Comma separated tags", "以逗號分隔標籤", "用逗号分隔标签", "タグをカンマ区切りで入力", "쉼표로 구분해 태그 입력"),
     ("Game ended after two passes", "Game ended after two passes", "雙方虛手，對局結束", "双方虚手，对局结束", "双方パスのため対局終了", "양쪽 패스로 대국 종료"),
+    ("Mimi · Cream board", "Mimi · Cream board", "Mimi 奶油棋盤", "Mimi 奶油棋盘", "Mimi・クリーム碁盤", "미미 크림 바둑판"),
     ("Classic wood", "Classic wood", "經典木紋", "经典木纹", "クラシック木目", "클래식 나무결"),
     ("Starfield", "Starfield", "星空", "星空", "星空", "별빛"),
     ("Night sky", "Night sky", "夜空", "夜空", "夜空", "밤하늘"),

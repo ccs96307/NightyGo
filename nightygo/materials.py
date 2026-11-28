@@ -10,6 +10,7 @@ from PySide6 import QtCore, QtGui
 
 BOARD_MATERIALS = {
     "Classic wood": "wood",
+    "Mimi · Cream board": "mimi",
     "Starfield": "starfield",
     "Night sky": "night_sky",
 }
@@ -21,7 +22,7 @@ STONE_MATERIALS = {
 }
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=len(BOARD_MATERIALS))
 def board_texture(material: str) -> QtGui.QImage:
     """Build and cache a 512px square board surface texture."""
     image = QtGui.QImage(512, 512, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
@@ -29,7 +30,9 @@ def board_texture(material: str) -> QtGui.QImage:
     painter = QtGui.QPainter(image)
     painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-    if material == "wood":
+    if material == "mimi":
+        _paint_mimi(painter)
+    elif material == "wood":
         _paint_wood(painter)
     elif material == "starfield":
         _paint_starfield(painter)
@@ -37,6 +40,30 @@ def board_texture(material: str) -> QtGui.QImage:
         _paint_night_sky(painter)
     painter.end()
     return image
+
+
+def _paint_mimi(painter: QtGui.QPainter) -> None:
+    wash = QtGui.QLinearGradient(0, 0, 512, 512)
+    wash.setColorAt(0, QtGui.QColor("#ffebcb"))
+    wash.setColorAt(.48, QtGui.QColor("#fff6e3"))
+    wash.setColorAt(1, QtGui.QColor("#f5d4ab"))
+    painter.fillRect(0, 0, 512, 512, wash)
+    painter.setPen(QtGui.QPen(QtGui.QColor(197, 133, 78, 21), 1.1))
+    for y in range(0, 524, 9):
+        grain = QtGui.QPainterPath(QtCore.QPointF(0, y))
+        grain.cubicTo(132, y - 4, 303, y + 5, 512, y - 2)
+        painter.drawPath(grain)
+    # Keep paw prints outside the playing area.
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
+    painter.setBrush(QtGui.QColor(190, 105, 54, 60))
+    for x, y, angle in ((17, 21, -24), (496, 491, 17)):
+        painter.save()
+        painter.translate(x, y)
+        painter.rotate(angle)
+        painter.drawEllipse(QtCore.QPointF(0, 2), 5.0, 4.0)
+        for dx, dy in ((-5, -2), (-2, -6), (2, -6), (5, -2)):
+            painter.drawEllipse(QtCore.QPointF(dx, dy), 1.6, 2.2)
+        painter.restore()
 
 
 def _paint_wood(painter: QtGui.QPainter) -> None:

@@ -109,7 +109,7 @@ class BoardWidget(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def _sync_theme_animation(self) -> None:
-        if self.isVisible() and self._board_material != "wood" and self._motion_level != "off":
+        if self.isVisible() and self._board_material in ("starfield", "night_sky") and self._motion_level != "off":
             self._theme_animation_timer.start()
         else:
             self._theme_animation_timer.stop()
@@ -331,7 +331,7 @@ class BoardWidget(QtWidgets.QWidget):
         painter.save()
         painter.setClipPath(clip)
         if self._material_strength < 100:
-            base = QtGui.QColor("#ddb46e" if self._board_material == "wood" else "#101827")
+            base = QtGui.QColor("#ddb46e" if self._board_material in ("wood", "mimi") else "#101827")
             painter.fillRect(surface, base)
         painter.setOpacity(self._material_strength / 100.0)
         painter.drawImage(surface, board_texture(self._board_material))
@@ -345,12 +345,13 @@ class BoardWidget(QtWidgets.QWidget):
                 painter.setPen(QtCore.Qt.PenStyle.NoPen)
                 painter.setBrush(color)
                 painter.drawEllipse(center, step * 0.27, step * 0.27)
-        if self._board_material != "wood":
+        if self._board_material in ("starfield", "night_sky"):
             self._draw_animated_sky(painter, surface)
         last = left + (self._game.size - 1) * step
         bottom = top + (self._game.size - 1) * step
         line_color = {
             "wood": "#392a1b",
+            "mimi": "#804424",
             "starfield": "#a9b8df",
             "night_sky": "#c4d4e8",
         }[self._board_material]
@@ -470,7 +471,7 @@ class BoardWidget(QtWidgets.QWidget):
         step: float,
     ) -> None:
         size = self._game.size
-        ink = QtGui.QColor("#d6422f" if self._board_material == "wood" else "#ffd166")
+        ink = QtGui.QColor("#d6422f" if self._board_material in ("wood", "mimi") else "#ffd166")
         pen = QtGui.QPen(ink, max(1.5, step * 0.075))
         pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
@@ -516,7 +517,7 @@ class BoardWidget(QtWidgets.QWidget):
             font.setBold(True)
             font.setPointSizeF(max(8.0, step * 0.32))
             painter.setFont(font)
-            painter.setPen(QtGui.QColor("#f4f6fb" if self._board_material != "wood" else "#20170e"))
+            painter.setPen(QtGui.QColor("#f4f6fb" if self._board_material in ("starfield", "night_sky") else "#20170e"))
             painter.drawText(QtCore.QRectF(center.x() - step * 0.4, center.y() - step * 0.4, step * 0.8, step * 0.8), QtCore.Qt.AlignmentFlag.AlignCenter, label)
             painter.setPen(pen)
 
@@ -738,6 +739,7 @@ class BoardWidget(QtWidgets.QWidget):
             coordinates = (size // 2,)
         star_color = {
             "wood": "#392a1b",
+            "mimi": "#804424",
             "starfield": "#fff0bd",
             "night_sky": "#e5efff",
         }[self._board_material]

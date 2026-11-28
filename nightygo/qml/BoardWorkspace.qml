@@ -14,6 +14,9 @@ Rectangle {
     property int hoverX: -1
     property int hoverY: -1
     property string boardTexture: boardMaterialName
+    readonly property bool celestialBoard: boardTexture === "Starfield" || boardTexture === "Night sky"
+    onBoardTextureChanged: board.requestPaint()
+    onStoneTextureChanged: board.requestPaint()
     property string stoneTexture: stoneMaterialName
     property string motion: motionLevel
     property real skyPhase: 0
@@ -22,7 +25,7 @@ Rectangle {
     Timer {
         interval: root.motion === "full" ? 33 : 100
         repeat: true
-        running: root.motion !== "off" && root.boardTexture !== "Classic wood"
+        running: root.motion !== "off" && root.celestialBoard
         onTriggered: {
             root.skyPhase += root.motion === "subtle" ? 0.018 : 0.055
             board.requestPaint()
@@ -72,6 +75,10 @@ Rectangle {
                 wood.addColorStop(0, "#263a61")
                 wood.addColorStop(0.5, "#172847")
                 wood.addColorStop(1, "#101a34")
+            } else if (root.boardTexture === "Mimi · Cream board") {
+                wood.addColorStop(0, "#ffebcb")
+                wood.addColorStop(.5, "#fff6e3")
+                wood.addColorStop(1, "#f5d4ab")
             } else {
                 wood.addColorStop(0, "#e5bd7e")
                 wood.addColorStop(0.5, "#d8aa64")
@@ -80,7 +87,7 @@ Rectangle {
             ctx.globalAlpha = root.materialStrength
             ctx.fillStyle = wood
             ctx.fillRect(0, 0, side, side)
-            if (root.boardTexture !== "Classic wood") {
+            if (root.celestialBoard) {
                 const glow = ctx.createRadialGradient(
                     side * (0.5 + 0.22 * Math.cos(root.skyPhase)),
                     side * (0.5 + 0.2 * Math.sin(root.skyPhase)),
@@ -99,7 +106,7 @@ Rectangle {
                 }
             }
             ctx.globalAlpha = 1.0
-            ctx.strokeStyle = root.boardTexture === "Classic wood" ? "#47351f" : "rgba(210,225,255,0.72)"
+            ctx.strokeStyle = !root.celestialBoard ? "#66422b" : "rgba(210,225,255,0.72)"
             ctx.lineWidth = Math.max(1, step * 0.025)
             for (let i = 0; i < root.boardSize; ++i) {
                 const p = margin + i * step
@@ -107,7 +114,7 @@ Rectangle {
                 ctx.beginPath(); ctx.moveTo(p, margin); ctx.lineTo(p, side - margin); ctx.stroke()
             }
             const stars = root.boardSize === 19 ? [3, 9, 15] : root.boardSize === 13 ? [3, 6, 9] : [2, 4, 6]
-            ctx.fillStyle = root.boardTexture === "Classic wood" ? "#47351f" : "#e5efff"
+            ctx.fillStyle = !root.celestialBoard ? "#66422b" : "#e5efff"
             for (const x of stars) for (const y of stars) {
                 ctx.beginPath(); ctx.arc(margin + x * step, margin + y * step, step * 0.09, 0, Math.PI * 2); ctx.fill()
             }

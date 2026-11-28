@@ -17,6 +17,7 @@ BOARD_MATERIALS = {
 
 STONE_MATERIALS = {
     "Traditional": "classic",
+    "Mimi · Cat ears": "mimi",
     "Starfield": "starfield",
     "Moonstone": "moonstone",
 }

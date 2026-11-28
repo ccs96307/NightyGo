@@ -1211,7 +1211,7 @@ class MainWindow(QtWidgets.QMainWindow):
         stone_selector.currentIndexChanged.connect(update_stone_previews)
         update_stone_previews()
         preset_selector = QtWidgets.QComboBox(dialog)
-        for label in ("Custom", "Quiet wood", "Aurora night", "Moonlit study"):
+        for label in ("Custom", "Quiet wood", "Aurora night", "Moonlit study", "Mimi Mode"):
             preset_selector.addItem(self._t(label), label)
         current_board = str(self._settings.value("board_material", "Classic wood"))
         current_stone = str(self._settings.value("stone_material", "Traditional"))
@@ -1221,6 +1221,8 @@ class MainWindow(QtWidgets.QMainWindow):
             active_preset = "Aurora night"
         elif current_board == "Night sky" and current_stone == "Moonstone":
             active_preset = "Moonlit study"
+        elif (self._ui_theme, current_board, current_stone) == ("Mimi Mode", "Mimi · Cream board", "Mimi · Cat ears"):
+            active_preset = "Mimi Mode"
         else:
             active_preset = "Custom"
         preset_selector.setCurrentIndex(preset_selector.findData(active_preset))
@@ -1270,6 +1272,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 theme, board_name, stone_name = "Dark", "Starfield", "Starfield"
             elif preset == "Moonlit study":
                 theme, board_name, stone_name = "Dark", "Night sky", "Moonstone"
+            elif preset == "Mimi Mode":
+                theme, board_name, stone_name = "Mimi Mode", "Mimi · Cream board", "Mimi · Cat ears"
             else:
                 theme = board_name = stone_name = None
             if preset != "Custom" and getattr(apply_selection, "preset_applied", None) != preset:

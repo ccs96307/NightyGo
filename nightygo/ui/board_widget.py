@@ -5,7 +5,7 @@ import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from nightygo.materials import BOARD_MATERIALS, board_texture
+from nightygo.materials import BOARD_MATERIALS, STONE_MATERIALS, board_texture
 from nightygo.model import EMPTY, GoGame
 from nightygo.preview import stone_pixmap, stone_preview
 
@@ -154,12 +154,8 @@ class BoardWidget(QtWidgets.QWidget):
 
     def set_stone_material(self, material: str) -> None:
         """Set the material used to render placed and preview stones."""
-        if material in ("Traditional", "Starfield", "Moonstone"):
-            self._stone_material = {
-                "Traditional": "classic",
-                "Starfield": "starfield",
-                "Moonstone": "moonstone",
-            }[material]
+        if material in STONE_MATERIALS:
+            self._stone_material = STONE_MATERIALS[material]
             self.update()
 
     def set_game(self, game: GoGame) -> None:

@@ -138,6 +138,22 @@ Rectangle {
                     stoneFill.addColorStop(0.62, root.stoneTexture === "Starfield" ? "#dbe7ff" : "#e6e5ed")
                     stoneFill.addColorStop(1, root.stoneTexture === "Starfield" ? "#8795b9" : "#92939c")
                 }
+                if (root.stoneTexture === "Mimi · Cat ears") {
+                    const black = (color || root.controller.toPlay) === 1
+                    for (const sign of [-1, 1]) {
+                        ctx.save()
+                        ctx.translate(cx, cy)
+                        ctx.scale(radius * sign, radius)
+                        ctx.fillStyle = black ? "#303037" : "#f5f2ec"
+                        ctx.beginPath(); ctx.moveTo(.32, -.75)
+                        ctx.quadraticCurveTo(.62, -1.2, .78, -1.14)
+                        ctx.quadraticCurveTo(.88, -.92, .74, -.43); ctx.fill()
+                        ctx.fillStyle = "#e4aaa4"
+                        ctx.beginPath(); ctx.moveTo(.49, -.78)
+                        ctx.lineTo(.72, -1.02); ctx.lineTo(.70, -.7); ctx.fill()
+                        ctx.restore()
+                    }
+                }
                 ctx.fillStyle = stoneFill
                 ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
                 ctx.globalAlpha = 1

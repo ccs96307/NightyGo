@@ -16,13 +16,15 @@ _STONE_FILES = {
 }
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=2 * len(STONE_MATERIALS))
 def stone_pixmap(color: int, material: str = "classic") -> QtGui.QPixmap:
     """Load or generate and cache a stone image."""
     if color not in _STONE_FILES:
         raise ValueError(f"Unsupported stone color: {color}")
     if material not in STONE_MATERIALS.values():
         raise ValueError(f"Unsupported stone material: {material}")
+    if material == "mimi":
+        return _cat_ear_stone(color)
     if material != "classic":
         return _textured_stone(color, material)
     image_path = Path(__file__).resolve().parent / "assets" / _STONE_FILES[color]
@@ -32,7 +34,7 @@ def stone_pixmap(color: int, material: str = "classic") -> QtGui.QPixmap:
     return pixmap
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=2 * len(STONE_MATERIALS))
 def stone_preview(color: int, material: str = "classic") -> QtGui.QPixmap:
     """Return a cached semi-transparent stone preview."""
     source = stone_pixmap(color, material)
@@ -43,6 +45,35 @@ def stone_preview(color: int, material: str = "classic") -> QtGui.QPixmap:
     painter.drawPixmap(0, 0, source)
     painter.end()
     return preview
+
+
+def _cat_ear_stone(color: int) -> QtGui.QPixmap:
+    image = QtGui.QPixmap(250, 250)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+    for mirror in (False, True):
+        painter.save()
+        if mirror:
+            painter.translate(250, 0)
+            painter.scale(-1, 1)
+        ear = QtGui.QPainterPath(QtCore.QPointF(38, 88))
+        ear.quadTo(23, 47, 32, 12)
+        ear.quadTo(42, -1, 86, 51)
+        ear.closeSubpath()
+        painter.setPen(QtGui.QPen(QtGui.QColor("#34313a" if color == 1 else "#bbb5b0"), 3))
+        painter.setBrush(QtGui.QColor("#2e3037" if color == 1 else "#f9f8f4"))
+        painter.drawPath(ear)
+        inner = QtGui.QPainterPath(QtCore.QPointF(46, 63))
+        inner.quadTo(37, 43, 39, 25)
+        inner.quadTo(55, 36, 67, 52)
+        inner.closeSubpath()
+        painter.fillPath(inner, QtGui.QColor("#d99596" if color == 1 else "#e9b3a8"))
+        painter.restore()
+    painter.drawPixmap(QtCore.QRectF(12, 28, 226, 218), stone_pixmap(color), QtCore.QRectF(0, 0, 250, 250))
+    painter.end()
+    return image
 
 
 def _textured_stone(color: int, material: str) -> QtGui.QPixmap:

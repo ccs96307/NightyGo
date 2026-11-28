@@ -7,6 +7,7 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from nightygo.i18n import translate
+from nightygo.materials import STONE_MATERIALS
 from nightygo.model import BLACK, WHITE
 from nightygo.preview import stone_pixmap
 from nightygo.sgf import SgfNode
@@ -153,11 +154,7 @@ class GameTreeView(QtWidgets.QGraphicsView):
 
     def set_stone_material(self, material: str) -> None:
         """Set the material used for move markers in the tree."""
-        self._stone_material = {
-            "Traditional": "classic",
-            "Starfield": "starfield",
-            "Moonstone": "moonstone",
-        }.get(material, "classic")
+        self._stone_material = STONE_MATERIALS.get(material, "classic")
         if self._root is not None:
             self.set_tree(self._root, self._current, self._board_size)
 

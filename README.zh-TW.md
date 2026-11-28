@@ -28,7 +28,7 @@ uv run --locked python -m nightygo
 - 編輯棋局資訊、棋步註解、主線／分支和棋盤上的三角形、方形、圓形、叉號、標籤、線與箭頭。
 - 搜尋近期棋譜的棋手、賽事、結果和自訂標籤；未儲存棋局會提示並自動建立復原快照。
 - 在「Settings → AI Model Center」一併設定 KataGo 引擎與模型；依可用 RAM／NVIDIA VRAM 推薦模型級別，並可下載模型及在 64 位元 Linux／Windows 安裝相容的官方 OpenCL 引擎。
-- 使用 KataGo 非同步查看候選著、勝率、目差與 ownership；整盤覆盤可檢視勝率曲線並跳回重大波動棋步。
+- 點棋盤或清單上的 KataGo 候選著，逐手預覽後續變化。整盤覆盤可點選勝率曲線跳手。規則領地與死活疊圖可分別切換。
 - 於「View → QML workspace preview」試用 Qt Quick 棋盤；「Settings → Preferences」可選 Mimi 橘白、深色或暖白主題、字級與動態效果強度（關閉／細緻／完整）。落子、提子、預覽和棋譜樹導覽都有短促且克制的轉場。
 
 使用「File → Open SGF」開啟棋譜，使用「File → Save SGF」儲存。

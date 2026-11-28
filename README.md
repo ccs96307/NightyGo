@@ -24,15 +24,15 @@ Application logs include timestamps, severity levels, and module names. Set
 ## Features
 
 - Play and pass on a 19×19 board, with captures, suicide prevention, and simple ko.
-- Preview a translucent stone before placing it and choose among five real Go-stone recordings.
-- Choose wood, starfield, or night-sky board surfaces and traditional, starfield, or moonstone stones.
+- Preview a translucent stone before placing it and choose recorded Go stones or three cat voices with size-dependent capture sounds.
+- Choose wood, starfield, night-sky or cream boards and traditional, starfield, moonstone or cat-eared stones.
 - Undo moves and click any node in the game tree to jump to that position or browse variations.
-- Import and export SGF collections while preserving annotations and alternate lines.
+- Switch between games in SGF collections and save the full collection with its annotations and variations.
 - Edit game metadata, comments, main lines and variations, plus triangle, square, circle, cross, label, line and arrow markup.
 - Search recent records by players, event, result and custom tags; unsaved games receive recovery snapshots.
 - Configure the KataGo engine and model together in **Settings → AI Model Center**. It recommends model tiers from available RAM / NVIDIA VRAM, installs a compatible official OpenCL engine on 64-bit Linux and Windows, and downloads/selects network models.
-- Use KataGo for asynchronous candidate moves, win rate, score lead and ownership; review a full main line with a win-rate graph and jump links for major swings.
-- Preview the Qt Quick board from **View → QML workspace preview**; choose a dark or warm-light theme, font size and motion level (off / subtle / full) in Settings. Move placement, capture, preview and tree navigation use short, low-distraction transitions.
+- Click a KataGo candidate on the board or in the list to replay its continuation. Review a full main line with a win-rate graph. Toggle rule territory and life-and-death estimates separately.
+- Preview the Qt Quick board from **View → QML workspace preview**; choose a dark, warm-light or orange-and-cream Mimi theme, font size and motion level (off / subtle / full) in Settings. Move placement, capture, preview and tree navigation use short, low-distraction transitions.
 
 Use **File → Open SGF** to load a record and **File → Save SGF** to save it.
 AI setup is managed in AI Model Center. Select a network and choose **Download

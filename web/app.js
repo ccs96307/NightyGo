@@ -138,6 +138,7 @@ let modelProgressMode=null;
 const {putModelChunked, getModel, listModels} = createModelStorage(tr);
 let variationPreview = null;
 let rootEvaluation = null;
+let evaluationFailureKey = null;
 const candidateTerms = {
   'zh-Hant': ['{side}方勝率', '{side}方領先 {score} 目', '雙方持平', '損 {loss} 目', '候選點顏色', '顏色表示預估損目。青色外圈是引擎首選，小圓點表示搜尋次數較少。', '首選', '候選手 · {side}方勝率', '主搜尋 {visits} 次'],
   'zh-Hans': ['{side}方胜率', '{side}方领先 {score} 目', '双方持平', '损 {loss} 目', '候选点颜色', '颜色表示预计损目。青色外圈是引擎首选，小圆点表示搜索次数较少。', '首选', '候选手 · {side}方胜率', '主搜索 {visits} 次'],
@@ -147,6 +148,32 @@ const candidateTerms = {
 };
 for (const [locale, [sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits]] of Object.entries(candidateTerms)) {
   Object.assign(I18N[locale], {sideWinrate, sideLeads, evenScore, pointsLost, candidateColors, candidateColorGuide, bestMove, candidateSideRates, mainSearchVisits});
+}
+
+for (const [locale,[invalidEvaluation, gpuResourceLimit]] of Object.entries({
+  'zh-Hant':['引擎未傳回有效的評估值。分析已停止，請重新載入模型。','這次搜尋超出 GPU 可用資源。請在「設定 AI」改用較小的模型，再重新分析。'],
+  'zh-Hans':['引擎未返回有效的评估值。分析已停止，请重新加载模型。','本次搜索超出 GPU 可用资源。请在“设置 AI”中改用较小的模型，再重新分析。'],
+  en:['The engine returned an invalid evaluation. Analysis stopped. Reload the model to try again.','This search exceeded the GPU’s available resources. Choose a smaller model in Configure AI and analyze again.'],
+  ja:['エンジンから有効な評価値が返らなかったため、解析を停止しました。モデルを再読み込みしてください。','今回の探索は GPU の上限を超えました。AI 設定で小さいモデルを選んで再解析してください。'],
+  ko:['엔진이 유효한 평가값을 반환하지 않아 분석을 중지했습니다. 모델을 다시 불러오세요.','이번 탐색이 GPU 자원 한도를 초과했습니다. AI 설정에서 더 작은 모델을 선택하고 다시 분석하세요.'],
+})) Object.assign(I18N[locale],{invalidEvaluation,gpuResourceLimit});
+
+function engineFailure(message) {
+  let key;
+  if (/exceeds the adapter|out of memory|out of device memory/i.test(message)) key = 'gpuResourceLimit';
+  else if (/empty neural-network output|non-finite (evaluation|move policy)/i.test(message)) key = 'invalidEvaluation';
+  if (!key) return Error(message);
+  console.warn('KataGo:', message);
+  return Object.assign(Error(tr(key)), {feedbackKey:key});
+}
+
+function reportAiFailure(error) {
+  if (error.feedbackKey) {
+    evaluationFailureKey = error.feedbackKey;
+    clearPositionAnalysis();
+    $('#engine-message').textContent = tr(evaluationFailureKey);
+  }
+  toast(error.message);
 }
 
 function renderPositionMetrics() {
@@ -277,8 +304,12 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
         return;
       }
       cleanup();
-      if (data.type === 'error') reject(Error(data.message));
+      if (data.type === 'error') reject(engineFailure(data.message));
       else {
+        if (evaluationFailureKey) {
+          evaluationFailureKey = null;
+          refreshAiLanguage();
+        }
         const name = data.result?.rulesFallback;
         if (name && root === requestedRoot && (notifiedRulesRoot !== root || notifiedRulesName !== name)) {
           notifiedRulesRoot = root;
@@ -562,7 +593,7 @@ async function runAnalysisSession() {
       if (!analysisRestartPending) break;
     }
   } catch (error) {
-    toast(error.message);
+    reportAiFailure(error);
   } finally {
     analysisActive = false;
     analysisStopping = false;
@@ -583,7 +614,7 @@ async function withExclusiveAiAction(action) {
     await analysisTask;
     await action();
   } catch (error) {
-    toast(error.message);
+    reportAiFailure(error);
   } finally {
     exclusiveAiAction = false;
     hideAiProgress();
@@ -770,7 +801,7 @@ for(const [locale,values] of Object.entries({
   ja:{downloadProgressSteps:'モデルのインストール状況',modelProgressBar:'モデルのインストール状況',downloadStepConnect:'モデル配信元に接続',downloadStepTransfer:'モデルをダウンロード',downloadStepStorage:'ブラウザーに保存',downloadStepLoad:'AIエンジンを読み込み',downloadConnected:'接続しました。モデルをダウンロードしています…',downloadProgressIndeterminate:'ファイルサイズが不明なため、ダウンロード中の表示を続けます。',storageProgress:'保存済み {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} バッチ',modelStorageIncomplete:'ローカルモデルデータが不完全です。もう一度ダウンロードしてください。'},
   ko:{downloadProgressSteps:'모델 설치 진행 상황',modelProgressBar:'모델 설치 진행 상황',downloadStepConnect:'모델 서버 연결',downloadStepTransfer:'모델 다운로드',downloadStepStorage:'브라우저 저장 공간에 쓰기',downloadStepLoad:'AI 엔진 불러오기',downloadConnected:'연결되었습니다. 모델을 다운로드합니다…',downloadProgressIndeterminate:'파일 크기를 알 수 없어 다운로드 진행 애니메이션을 표시합니다.',storageProgress:'저장됨 {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} 묶음',modelStorageIncomplete:'로컬 모델 데이터가 불완전합니다. 다시 다운로드해 주세요.'}
 }))Object.assign(I18N[locale],values);
-function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();renderPositionMetrics();renderCandidates()}else{renderReviewResults()}}}
+function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(evaluationFailureKey || (modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu'),{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();renderPositionMetrics();renderCandidates()}else{renderReviewResults()}}}
 function updateModelStepper(active,completeThrough=({connect:-1,download:0,save:1,load:2,complete:3}[active]??-1)){
   const steps=document.querySelectorAll('#model-progress-steps li');
   steps.forEach((step,index)=>{const state=index<=completeThrough?'complete':step.dataset.step===active?'active':'pending';step.dataset.state=state;if(state==='active')step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');step.querySelector('.step-indicator').textContent=state==='complete'?'✓':String(index+1)});

@@ -32,6 +32,11 @@ if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
   fi
   cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
 fi
+# Winograd kernels cache transformed weights for the entire model lifetime.
+weight_patch="$ROOT/scripts/katago-browser-weights.patch"
+if ! git -C "$SOURCE_DIR" apply --reverse --check "$weight_patch" 2>/dev/null; then
+  git -C "$SOURCE_DIR" apply "$weight_patch"
+fi
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
 # Match the 2–25 board sizes accepted by the SGF editor.

@@ -1,0 +1,98 @@
+// node scripts/check-web-gpu.mjs <model.bin.gz> [Chrome executable]
+// Exercise real worker WebGPU inference across varying MCTS batch sizes.
+import {spawn} from 'node:child_process';
+import {createReadStream} from 'node:fs';
+import {mkdtemp, rm, stat} from 'node:fs/promises';
+import http from 'node:http';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+
+async function checkInBrowser() {
+  const worker = new Worker('/engine-worker.js');
+  let id = 0;
+  async function request(type, args) {
+    const requestId = ++id;
+    return new Promise((resolve, reject) => {
+      function handle({data}) {
+        if (data.requestId !== requestId) return;
+        if (data.type === 'error') reject(Error(data.message));
+        else if (data.type === type || data.type === 'loaded') resolve(data.result);
+        else return;
+        worker.removeEventListener('message', handle);
+      }
+      worker.addEventListener('message', handle);
+      worker.onerror = error => reject(Error(error.message));
+      worker.postMessage({requestId, type, ...args});
+    });
+  }
+  try {
+    const bytes = await (await fetch('/model.bin.gz')).arrayBuffer();
+    const loaded = await request('load', {size:9, bytes});
+    if (!loaded.gpu) throw Error('The WebGPU backend did not load');
+    const start = {moves:[], toPlay:1, komi:6.5};
+    const first = await request('analyze', start);
+    const candidateLocs = first.candidates.slice(0, 2).map(c => c.loc);
+    const options = {...start, candidateLocs, visits:4, maxSearchTimeMs:10000};
+    await request('analyzeCandidates', options);
+    await request('analyzeCandidates', options);
+    const child = {moves:[{color:1, loc:candidateLocs[0]}], toPlay:2, komi:6.5};
+    await request('analyze', child);
+    const search = await request('search', {...child, visits:2, maxSearchTimeMs:10000});
+    if (search.rootVisits !== 10) throw Error('Played subtree did not retain eight visits');
+    const repeat = await request('analyze', start);
+    for (const key of ['value','ownership']) {
+      const delta = Math.max(...first[key].map((v,i) => Math.abs(v - repeat[key][i])));
+      if (!(delta <= 1e-5)) throw Error('Repeating the same position changed '+key+' by '+delta);
+    }
+    await fetch('/result', {method:'POST', body:'PASS real WebGPU: stable weights across MCTS batches and moves'});
+  } catch (error) {
+    await fetch('/result', {method:'POST', body:String(error)});
+  } finally {
+    worker.terminate();
+  }
+}
+
+if (!process.argv[2]) throw Error('Supply a .bin.gz test model');
+await stat(process.argv[2]);
+const files = new Map([['/model.bin.gz', process.argv[2]], ...[
+  '/engine-worker.js','/assets/engine/kataeval.js','/assets/engine/kataeval.wasm',
+].map(name => [name,new URL('../web'+name,import.meta.url)])]);
+let finish;
+const result = new Promise((resolve,reject) => { finish = {resolve,reject}; });
+const server = http.createServer(async (req,res) => {
+  if (req.url === '/result' && req.method === 'POST') {
+    let report = '';
+    for await (const chunk of req) report += chunk.toString();
+    res.end();
+    if (report.startsWith('PASS ')) finish.resolve(report); else finish.reject(Error(report));
+  } else if (req.url === '/') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<script>('+checkInBrowser.toString()+')()</script>');
+  } else if (files.has(req.url)) {
+    res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript' :
+      req.url.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream');
+    createReadStream(files.get(req.url)).on('error', err => {res.destroy(); finish.reject(err)}).pipe(res);
+  } else {
+    res.writeHead(404).end();
+  }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const profile = await mkdtemp(path.join(tmpdir(),'nightygo-webgpu-'));
+const browser = spawn(process.argv[3] || 'google-chrome', [
+  '--headless=new','--disable-background-networking','--no-first-run','--enable-unsafe-webgpu',
+  '--enable-unsafe-swiftshader','--enable-features=Vulkan','--use-angle=swiftshader',
+  '--user-data-dir='+profile,'http://127.0.0.1:'+server.address().port,
+], {stdio:'ignore'});
+const exited = new Promise(resolve => browser.on('close', resolve));
+browser.on('error', finish.reject);
+browser.on('exit', code => finish.reject(Error('Chrome exited with '+code)));
+const timeout = setTimeout(() => finish.reject(Error('WebGPU inference timed out')), 120000);
+try {
+  console.log(await result);
+} finally {
+  clearTimeout(timeout);
+  browser.kill();
+  await exited;
+  server.close();
+  await rm(profile, {recursive:true, force:true, maxRetries:3});
+}

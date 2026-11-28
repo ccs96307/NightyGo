@@ -51,6 +51,8 @@ jobs:
         run: node web/test-eval.mjs cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
       - name: Verify browser evaluation perspective and ownership buffers
         run: node scripts/check-web-eval.cjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
+      - name: Verify WebGPU inference remains stable across search batches
+        run: node scripts/check-web-gpu.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
       - name: Install browser test dependencies
         run: npm ci --prefix scripts/browser-tests --ignore-scripts --no-audit --no-fund
       - name: Exercise model loading, candidate replay and touch input in Chrome

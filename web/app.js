@@ -1,7 +1,7 @@
 import {variationFrames} from './pv-preview.js';
 import {createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
-import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath} from "./sgf-position.js";
+import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath, reviewFrames} from "./sgf-position.js";
 import {makeRecovery, readRecovery} from './recovery.js';
 import {canPromotePath, editVariation, layoutGameTree, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
 import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js";
@@ -129,7 +129,7 @@ const engineRequestCancels = new Map();
 let exclusiveAiAction = false;
 let ownershipEnabled = true;
 let analyzedKomi = null;
-let modelBackendGpu=false,modelVersion=null,lastAnalysisScore=0,analysisOutputType='position',reviewResults=[],reviewMoveCount=0,reviewLine=[],aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],candidateAnalysisRounds=0,selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
+let modelBackendGpu=false,modelVersion=null,lastAnalysisScore=0,analysisOutputType='position',reviewSession=null,aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],candidateAnalysisRounds=0,selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
 const skyStartedAt = performance.now() / 1000;
 const treePan = {x:0, y:0, width:320, height:240, root:null, dragging:false, moved:false, lastX:0, lastY:0};
 let modelProgressMode=null;
@@ -515,38 +515,52 @@ function playAiMove() {
 }
 
 function reviewGame() {
-  const line = [root];
-  while (line.at(-1).children?.length) line.push(line.at(-1).children[0]);
-  if (line.length > 251) { toast(tr('reviewLimit')); return; }
+  const line = path.slice();
+  while (line.at(-1).children.length) line.push(line.at(-1).children[0]);
+  const komi = gameKomi();
   return withExclusiveAiAction(async () => {
-    const komi = gameKomi();
-    const findings = [];
-    let player = Number(root.props.HA?.[0]) >= 2 ? WHITE : BLACK;
-    for (let i = 0; i < line.length; i++) {
-      if (root !== line[0] || komi !== gameKomi()) return;
-      const props = line[i].props;
-      if (props.PL) player = props.PL[0] === 'W' ? WHITE : BLACK;
-      if (props.B) player = WHITE;
-      if (props.W) player = BLACK;
-      setAiProgress('reviewProgress', {current: i, total: line.length-1});
-      const result = await engineRequest('analyze', {moves: movesForPath(line.slice(0,i+1)), toPlay: player, komi});
-      findings.push({move: i, wr: result.value[0]});
-    }
     if (root !== line[0] || komi !== gameKomi()) return;
-    reviewResults = findings.slice(1).map((v,i) => ({...v, swing: Math.abs(v.wr-findings[i].wr)}))
-      .filter(v => v.swing > .12).sort((a,b) => b.swing-a.swing).slice(0,8);
-    reviewMoveCount = line.length-1;
-    reviewLine = line;
+    const total = line.filter(({props}) => props.B || props.W).length;
+    const session = {line, komi, total, points:[], state:'running', selected:0};
+    reviewSession = session;
+    const stillCurrent = () => reviewSession === session && session.state === 'running'
+      && root === line[0] && komi === gameKomi();
     renderReviewResults();
     $('#review-findings').open = true;
+    let previousWin = null;
+    try {
+      for (const frame of reviewFrames(line)) {
+        if (!stillCurrent()) return;
+        setAiProgress('reviewProgress', {current:frame.move, total});
+        const {value} = await engineRequest('analyze', {moves:frame.moves, toPlay:frame.toPlay, komi});
+        if (!stillCurrent()) return;
+        const wr = value[0]; // The browser engine reports White's probability.
+        if (frame.visible) {
+          if (session.points.at(-1)?.move === frame.move) session.points.pop();
+          session.points.push({index:frame.index, move:frame.move, wr, swing:previousWin === null ? 0 : Math.abs(previousWin-wr)});
+          if (session.points.length === 1 || session.points.length % 8 === 0) renderReviewResults();
+        }
+        previousWin = wr;
+      }
+      session.state = 'complete';
+    } finally {
+      if (session.state === 'running') session.state = 'interrupted';
+      renderReviewResults();
+    }
   });
 }
+function cancelReview() {
+  if (reviewSession?.state !== 'running') return;
+  reviewSession.state = 'interrupted';
+  hideAiProgress();
+  renderReviewResults();
+}
 const AI_UI_I18N={
-  'zh-Hant':{analyzePosition:'分析局面',playAiMove:'AI 落子',movePanel:'拖曳移動面板',loadingModel:'正在載入模型',loadingModelHint:'大型模型需要一些時間初始化。請保持此頁面開啟。',initializingEngine:'正在初始化推論引擎…',loadingNetwork:'正在載入神經網路…',modelLoaded:'KataGo 模型已載入',modelLoadedGpu:'KataGo v{version} 已載入。推論在本機執行；使用 WebGPU。',modelLoadedCpu:'KataGo v{version} 已載入。此裝置使用 CPU，分析可能較慢。',modelImportExtension:'請選擇 KataGo .bin.gz 網路檔',invalidModelFile:'這不是有效的 gzip 模型檔',modelSavedLocal:'模型已儲存於本機瀏覽器',neuralInference:'神經網路推論',scoreLeadWhite:'{score} 白方目差',aiSearchSummary:'AI 搜尋 {visits} 次 · {winrate}%',loadModelFirst:'請先載入 KataGo 模型',reviewLimit:'整盤覆盤目前最多處理 250 手',reviewProgress:'整盤覆盤中：{current}/{total}',reviewNoSwing:'主線各手勝率已計算，未發現大於 12% 的變化。',reviewComplete:'完成 {moves} 手主線覆盤；點擊列表可跳到變化較大的手。',unsupportedSetup:'AI 暫不支援棋盤編輯或白子初始設定；一般對局和標準黑棋讓子可分析。',unsupportedHandicap:'AI 僅支援標準兩子以上讓子設定。',boardSizeChanged:'棋盤尺寸已變更，請重新載入模型。',positionChanged:'局面已變更，請重新分析。'},
-  'zh-Hans':{analyzePosition:'分析局面',playAiMove:'AI 落子',movePanel:'拖动以移动面板',loadingModel:'正在加载模型',loadingModelHint:'大型模型初始化需要一些时间。请保持此页面开启。',initializingEngine:'正在初始化推理引擎…',loadingNetwork:'正在加载神经网络…',modelLoaded:'KataGo 模型已加载',modelLoadedGpu:'KataGo v{version} 已加载。推理在本地运行；使用 WebGPU。',modelLoadedCpu:'KataGo v{version} 已加载。此设备使用 CPU，分析可能较慢。',modelImportExtension:'请选择 KataGo .bin.gz 网络文件',invalidModelFile:'这不是有效的 gzip 模型文件',modelSavedLocal:'模型已保存到本地浏览器',neuralInference:'神经网络推理',scoreLeadWhite:'{score} 白方目差',aiSearchSummary:'AI 搜索 {visits} 次 · {winrate}%',loadModelFirst:'请先加载 KataGo 模型',reviewLimit:'整盘复盘目前最多处理 250 手',reviewProgress:'整盘复盘中：{current}/{total}',reviewNoSwing:'主线各手胜率已计算，未发现大于 12% 的变化。',reviewComplete:'已完成 {moves} 手主线复盘；点击列表可跳到变化较大的手。',unsupportedSetup:'AI 暂不支持棋盘编辑或白棋初始设置；一般对局和标准黑棋让子可以分析。',unsupportedHandicap:'AI 仅支持标准两子以上让子设置。',boardSizeChanged:'棋盘大小已更改，请重新加载模型。',positionChanged:'局面已更改，请重新分析。'},
-  en:{analyzePosition:'Analyze position',playAiMove:'AI move',movePanel:'Drag to move panel',loadingModel:'Loading model',loadingModelHint:'Large models can take a while to initialize. Keep this page open.',initializingEngine:'Initializing inference engine…',loadingNetwork:'Loading neural network…',modelLoaded:'KataGo model loaded',modelLoadedGpu:'KataGo v{version} loaded. Inference runs locally with WebGPU.',modelLoadedCpu:'KataGo v{version} loaded. This device is using the CPU, so analysis may be slower.',modelImportExtension:'Choose a KataGo .bin.gz network file',invalidModelFile:'This is not a valid gzip model file',modelSavedLocal:'Model saved in this browser',neuralInference:'Neural network inference',scoreLeadWhite:'{score} White lead',aiSearchSummary:'AI searched {visits} times · {winrate}%',loadModelFirst:'Load a KataGo model first',reviewLimit:'Full-game review currently supports up to 250 moves',reviewProgress:'Reviewing full game: {current}/{total}',reviewNoSwing:'Win rates are ready for the main line. No change greater than 12% was found.',reviewComplete:'Reviewed {moves} main-line moves. Select a result to jump to that position.',unsupportedSetup:'AI review does not support board edits or initial white stones yet. Standard games and standard black handicaps are supported.',unsupportedHandicap:'AI review supports standard handicaps of two or more stones.',boardSizeChanged:'Board size changed. Reload the model to continue.',positionChanged:'Position changed. Analyze again to refresh the results.'},
-  ja:{analyzePosition:'局面を解析',playAiMove:'AIの着手',movePanel:'ドラッグしてパネルを移動',loadingModel:'モデルを読み込み中',loadingModelHint:'大きなモデルの初期化には時間がかかります。このページを開いたままお待ちください。',initializingEngine:'推論エンジンを初期化中…',loadingNetwork:'ニューラルネットワークを読み込み中…',modelLoaded:'KataGoモデルを読み込みました',modelLoadedGpu:'KataGo v{version}を読み込みました。WebGPUでローカル推論します。',modelLoadedCpu:'KataGo v{version}を読み込みました。CPUを使用するため解析に時間がかかる場合があります。',modelImportExtension:'KataGoの.bin.gzネットワークファイルを選択してください',invalidModelFile:'有効なgzipモデルファイルではありません',modelSavedLocal:'モデルをこのブラウザーに保存しました',neuralInference:'ニューラルネットワーク推論',scoreLeadWhite:'白の目差 {score}',aiSearchSummary:'AI探索 {visits}回 · {winrate}%',loadModelFirst:'先にKataGoモデルを読み込んでください',reviewLimit:'全局レビューは現在250手まで対応しています',reviewProgress:'全局レビュー中：{current}/{total}',reviewNoSwing:'主変化の勝率を計算しました。12%を超える変動はありません。',reviewComplete:'主変化の{moves}手をレビューしました。項目を選ぶと該当局面に移動します。',unsupportedSetup:'盤面編集や白石の初期配置は未対応です。通常の対局と標準的な黒の置き石は解析できます。',unsupportedHandicap:'標準的な2子以上の置き石に対応しています。',boardSizeChanged:'盤サイズが変わりました。モデルを再読み込みしてください。',positionChanged:'局面が変わりました。もう一度解析してください。'},
-  ko:{analyzePosition:'국면 분석',playAiMove:'AI 착수',movePanel:'드래그하여 패널 이동',loadingModel:'모델 로딩 중',loadingModelHint:'대형 모델은 초기화에 시간이 걸릴 수 있습니다. 이 페이지를 열어 두세요.',initializingEngine:'추론 엔진 초기화 중…',loadingNetwork:'신경망 로딩 중…',modelLoaded:'KataGo 모델을 불러왔습니다',modelLoadedGpu:'KataGo v{version}을 불러왔습니다. WebGPU로 로컬 추론합니다.',modelLoadedCpu:'KataGo v{version}을 불러왔습니다. CPU를 사용하므로 분석이 느릴 수 있습니다.',modelImportExtension:'KataGo .bin.gz 네트워크 파일을 선택하세요',invalidModelFile:'올바른 gzip 모델 파일이 아닙니다',modelSavedLocal:'모델을 이 브라우저에 저장했습니다',neuralInference:'신경망 추론',scoreLeadWhite:'백 집 차 {score}',aiSearchSummary:'AI 탐색 {visits}회 · {winrate}%',loadModelFirst:'먼저 KataGo 모델을 불러오세요',reviewLimit:'전체 복기는 현재 최대 250수까지 지원합니다',reviewProgress:'전체 복기 중: {current}/{total}',reviewNoSwing:'주요 변화를 모두 계산했습니다. 12%를 넘는 변화가 없습니다.',reviewComplete:'주요 변화 {moves}수를 복기했습니다. 항목을 선택하면 해당 국면으로 이동합니다.',unsupportedSetup:'바둑판 편집과 백돌 초기 배치는 아직 지원하지 않습니다. 일반 대국과 표준 흑 돌가리기는 분석할 수 있습니다.',unsupportedHandicap:'표준 두 점 이상 접바둑을 지원합니다.',boardSizeChanged:'바둑판 크기가 바뀌었습니다. 모델을 다시 불러오세요.',positionChanged:'국면이 바뀌었습니다. 다시 분석하세요.'}
+  'zh-Hant':{analyzePosition:'分析局面',playAiMove:'AI 落子',movePanel:'拖曳移動面板',loadingModel:'正在載入模型',loadingModelHint:'大型模型需要一些時間初始化。請保持此頁面開啟。',initializingEngine:'正在初始化推論引擎…',loadingNetwork:'正在載入神經網路…',modelLoaded:'KataGo 模型已載入',modelLoadedGpu:'KataGo v{version} 已載入。推論在本機執行；使用 WebGPU。',modelLoadedCpu:'KataGo v{version} 已載入。此裝置使用 CPU，分析可能較慢。',modelImportExtension:'請選擇 KataGo .bin.gz 網路檔',invalidModelFile:'這不是有效的 gzip 模型檔',modelSavedLocal:'模型已儲存於本機瀏覽器',neuralInference:'神經網路推論',scoreLeadWhite:'{score} 白方目差',aiSearchSummary:'AI 搜尋 {visits} 次 · {winrate}%',loadModelFirst:'請先載入 KataGo 模型',reviewProgress:'整盤覆盤中：{current}/{total}',unsupportedSetup:'AI 暫不支援棋盤編輯或白子初始設定；一般對局和標準黑棋讓子可分析。',unsupportedHandicap:'AI 僅支援標準兩子以上讓子設定。',boardSizeChanged:'棋盤尺寸已變更，請重新載入模型。',positionChanged:'局面已變更，請重新分析。'},
+  'zh-Hans':{analyzePosition:'分析局面',playAiMove:'AI 落子',movePanel:'拖动以移动面板',loadingModel:'正在加载模型',loadingModelHint:'大型模型初始化需要一些时间。请保持此页面开启。',initializingEngine:'正在初始化推理引擎…',loadingNetwork:'正在加载神经网络…',modelLoaded:'KataGo 模型已加载',modelLoadedGpu:'KataGo v{version} 已加载。推理在本地运行；使用 WebGPU。',modelLoadedCpu:'KataGo v{version} 已加载。此设备使用 CPU，分析可能较慢。',modelImportExtension:'请选择 KataGo .bin.gz 网络文件',invalidModelFile:'这不是有效的 gzip 模型文件',modelSavedLocal:'模型已保存到本地浏览器',neuralInference:'神经网络推理',scoreLeadWhite:'{score} 白方目差',aiSearchSummary:'AI 搜索 {visits} 次 · {winrate}%',loadModelFirst:'请先加载 KataGo 模型',reviewProgress:'整盘复盘中：{current}/{total}',unsupportedSetup:'AI 暂不支持棋盘编辑或白棋初始设置；一般对局和标准黑棋让子可以分析。',unsupportedHandicap:'AI 仅支持标准两子以上让子设置。',boardSizeChanged:'棋盘大小已更改，请重新加载模型。',positionChanged:'局面已更改，请重新分析。'},
+  en:{analyzePosition:'Analyze position',playAiMove:'AI move',movePanel:'Drag to move panel',loadingModel:'Loading model',loadingModelHint:'Large models can take a while to initialize. Keep this page open.',initializingEngine:'Initializing inference engine…',loadingNetwork:'Loading neural network…',modelLoaded:'KataGo model loaded',modelLoadedGpu:'KataGo v{version} loaded. Inference runs locally with WebGPU.',modelLoadedCpu:'KataGo v{version} loaded. This device is using the CPU, so analysis may be slower.',modelImportExtension:'Choose a KataGo .bin.gz network file',invalidModelFile:'This is not a valid gzip model file',modelSavedLocal:'Model saved in this browser',neuralInference:'Neural network inference',scoreLeadWhite:'{score} White lead',aiSearchSummary:'AI searched {visits} times · {winrate}%',loadModelFirst:'Load a KataGo model first',reviewProgress:'Reviewing full game: {current}/{total}',unsupportedSetup:'AI review does not support board edits or initial white stones yet. Standard games and standard black handicaps are supported.',unsupportedHandicap:'AI review supports standard handicaps of two or more stones.',boardSizeChanged:'Board size changed. Reload the model to continue.',positionChanged:'Position changed. Analyze again to refresh the results.'},
+  ja:{analyzePosition:'局面を解析',playAiMove:'AIの着手',movePanel:'ドラッグしてパネルを移動',loadingModel:'モデルを読み込み中',loadingModelHint:'大きなモデルの初期化には時間がかかります。このページを開いたままお待ちください。',initializingEngine:'推論エンジンを初期化中…',loadingNetwork:'ニューラルネットワークを読み込み中…',modelLoaded:'KataGoモデルを読み込みました',modelLoadedGpu:'KataGo v{version}を読み込みました。WebGPUでローカル推論します。',modelLoadedCpu:'KataGo v{version}を読み込みました。CPUを使用するため解析に時間がかかる場合があります。',modelImportExtension:'KataGoの.bin.gzネットワークファイルを選択してください',invalidModelFile:'有効なgzipモデルファイルではありません',modelSavedLocal:'モデルをこのブラウザーに保存しました',neuralInference:'ニューラルネットワーク推論',scoreLeadWhite:'白の目差 {score}',aiSearchSummary:'AI探索 {visits}回 · {winrate}%',loadModelFirst:'先にKataGoモデルを読み込んでください',reviewProgress:'全局レビュー中：{current}/{total}',unsupportedSetup:'盤面編集や白石の初期配置は未対応です。通常の対局と標準的な黒の置き石は解析できます。',unsupportedHandicap:'標準的な2子以上の置き石に対応しています。',boardSizeChanged:'盤サイズが変わりました。モデルを再読み込みしてください。',positionChanged:'局面が変わりました。もう一度解析してください。'},
+  ko:{analyzePosition:'국면 분석',playAiMove:'AI 착수',movePanel:'드래그하여 패널 이동',loadingModel:'모델 로딩 중',loadingModelHint:'대형 모델은 초기화에 시간이 걸릴 수 있습니다. 이 페이지를 열어 두세요.',initializingEngine:'추론 엔진 초기화 중…',loadingNetwork:'신경망 로딩 중…',modelLoaded:'KataGo 모델을 불러왔습니다',modelLoadedGpu:'KataGo v{version}을 불러왔습니다. WebGPU로 로컬 추론합니다.',modelLoadedCpu:'KataGo v{version}을 불러왔습니다. CPU를 사용하므로 분석이 느릴 수 있습니다.',modelImportExtension:'KataGo .bin.gz 네트워크 파일을 선택하세요',invalidModelFile:'올바른 gzip 모델 파일이 아닙니다',modelSavedLocal:'모델을 이 브라우저에 저장했습니다',neuralInference:'신경망 추론',scoreLeadWhite:'백 집 차 {score}',aiSearchSummary:'AI 탐색 {visits}회 · {winrate}%',loadModelFirst:'먼저 KataGo 모델을 불러오세요',reviewProgress:'전체 복기 중: {current}/{total}',unsupportedSetup:'바둑판 편집과 백돌 초기 배치는 아직 지원하지 않습니다. 일반 대국과 표준 흑 돌가리기는 분석할 수 있습니다.',unsupportedHandicap:'표준 두 점 이상 접바둑을 지원합니다.',boardSizeChanged:'바둑판 크기가 바뀌었습니다. 모델을 다시 불러오세요.',positionChanged:'국면이 바뀌었습니다. 다시 분석하세요.'}
 };
 for(const [locale,values] of Object.entries(AI_UI_I18N))Object.assign(I18N[locale],values);
 Object.assign(I18N['zh-Hant'],{candidateWinrates:'候選手 · 多輪搜尋勝率',modelStorageNote:'模型會下載並安裝到 NightyGo 本機模型庫，之後開啟頁面會自動找到。',modelLicense:'模型授權條款',downloadingModel:'正在下載模型',savingModel:'正在儲存模型',savingModelLocally:'正在寫入瀏覽器本機儲存…',modelStorageInsufficient:'本機儲存空間不足，請清出空間或改用較小模型。',modelDownloadLengthMismatch:'模型下載資料長度不完整，請重新下載。',candidateSearchProgress:'候選手 {current}/{total}：正在搜尋 {move}…',candidateSearchSummary:'搜尋 {candidates} 個候選手 · 共 {visits} 次',candidateVisits:'{visits} 次',searching:'搜尋中…',downloadStarting:'正在連線至模型來源…',downloadProgress:'已下載 {loaded} / {total} MB',downloadedSize:'已下載 {loaded} MB',downloadCorsError:'無法下載模型：請確認網路連線後再試。',modelInstalled:'模型已安裝並自動載入'});
@@ -593,17 +607,61 @@ for(const [locale,values] of Object.entries({
 }))Object.assign(I18N[locale],values);
 function setAiProgress(key,values={}){aiProgressState={key,values};$('#ai-progress-message').textContent=tr(key,values);$('#ai-progress').hidden=false}
 function hideAiProgress(){aiProgressState=null;$('#ai-progress').hidden=true}
+for (const [locale, labels] of Object.entries({
+  en:['Cancel review','Reviewing selected line · {moves}/{total}','Reviewed {moves} moves on this line','Review stopped · {moves}/{total}','White win rate','Move {move} · White {rate}%','No swing over 12 percentage points.'],
+  'zh-Hant':['取消覆盤','正在覆盤這條變化 · {moves}/{total}','這條變化已覆盤 {moves} 手','覆盤已停止 · {moves}/{total}','白方勝率','第 {move} 手 · 白方 {rate}%','沒有超過 12 個百分點的勝率變化。'],
+  'zh-Hans':['取消复盘','正在复盘这条变化 · {moves}/{total}','这条变化已复盘 {moves} 手','复盘已停止 · {moves}/{total}','白方胜率','第 {move} 手 · 白方 {rate}%','没有超过 12 个百分点的胜率变化。'],
+  ja:['レビューを中止','選択した変化を解析中 · {moves}/{total}','この変化の {moves} 手を解析しました','中止 · {moves}/{total}','白の勝率','{move} 手目 · 白 {rate}%','12ポイントを超える勝率変動はありません。'],
+  ko:['복기 취소','선택한 변화 복기 중 · {moves}/{total}','이 변화의 {moves}수 복기 완료','복기 중지 · {moves}/{total}','백 승률','{move}수 · 백 {rate}%','승률이 12%p 이상 바뀐 수가 없습니다.'],
+})) {
+  const [cancelReview, reviewingLine, reviewedLine, reviewInterrupted, whiteWinCurve, reviewPoint, noSharpSwing] = labels;
+  Object.assign(I18N[locale], {cancelReview, reviewingLine, reviewedLine, reviewInterrupted, whiteWinCurve, reviewPoint, noSharpSwing});
+}
+function renderReviewCursor() {
+  const s = reviewSession;
+  if (!s?.points.length) return;
+  const selected = s.points[s.selected];
+  const fraction = s.points.length === 1 ? .5 : s.selected/(s.points.length-1);
+  const cursor = $('#review-dot');
+  cursor.setAttribute('cx', fraction*100+'%');
+  cursor.setAttribute('cy', (100-selected.wr*100)+'%');
+  $('#review-slider').value = s.selected;
+  const label = tr('reviewPoint',{move:selected.move,rate:(selected.wr*100).toFixed(1)});
+  $('#review-rate').textContent = label;
+  $('#review-slider').setAttribute('aria-valuetext',label);
+}
+function jumpReview(index) {
+  const s = reviewSession;
+  if (!s || !s.points[index]) return;
+  s.selected = index;
+  renderReviewCursor();
+  selectPath(s.line.slice(0,s.points[index].index+1));
+}
 function renderReviewResults() {
-  const section = $('#review-findings');
-  section.hidden = !reviewLine.length || reviewLine[0] !== root;
+  const section = $('#review-findings'), s = reviewSession;
+  section.hidden = !s || s.line[0] !== root;
+  $('#cancel-review').hidden = !s || section.hidden || s.state !== 'running';
   if (section.hidden) return;
-  section.querySelector('summary').textContent = tr('reviewComplete', {moves: reviewMoveCount});
+  const {points,total,state} = s;
+  section.querySelector('summary').textContent = tr(state==='running'?'reviewingLine':state==='complete'?'reviewedLine':'reviewInterrupted', {moves:points.at(-1)?.move ?? 0,total});
+  $('#review-graph-wrap').hidden = !points.length;
   const list = section.querySelector('ol');
-  list.innerHTML = reviewResults.length ? reviewResults.map(({move, swing}) =>
-    `<li><button class="review-jump" data-move="${move}">${tr('reviewSwing', {move, swing: (swing*100).toFixed(1)})}</button></li>`
-  ).join('') : `<li>${tr('reviewNoSwing')}</li>`;
-  for (const button of list.querySelectorAll('button')) {
-    button.onclick = () => navigateTo(reviewLine[Number(button.dataset.move)]);
+  list.replaceChildren();
+  if (!points.length) return;
+  $('#review-slider').max = points.length-1;
+  $('#review-trace').setAttribute('points',points.map(({wr},i) =>
+    (points.length === 1 ? 500 : i*1000/(points.length-1)).toFixed(2)+','+((1-wr)*100).toFixed(3)).join(' '));
+  renderReviewCursor();
+  const swings = points.map((point,i) => ({...point,i})).filter(p => p.move && p.swing > .12).sort((a,b) => b.swing-a.swing).slice(0,8);
+  if (!swings.length && state !== 'running') {
+    const li = document.createElement('li'); li.textContent = tr('noSharpSwing'); list.append(li);
+  }
+  for (const p of swings) {
+    const li = document.createElement('li'), button = document.createElement('button');
+    button.className = 'review-jump';
+    button.textContent = tr('reviewSwing',{move:p.move,swing:(p.swing*100).toFixed(1)});
+    button.onclick = () => jumpReview(p.i);
+    li.append(button); list.append(li);
   }
 }
 for(const [locale,values] of Object.entries({
@@ -613,7 +671,7 @@ for(const [locale,values] of Object.entries({
   ja:{downloadProgressSteps:'モデルのインストール状況',modelProgressBar:'モデルのインストール状況',downloadStepConnect:'モデル配信元に接続',downloadStepTransfer:'モデルをダウンロード',downloadStepStorage:'ブラウザーに保存',downloadStepLoad:'AIエンジンを読み込み',downloadConnected:'接続しました。モデルをダウンロードしています…',downloadProgressIndeterminate:'ファイルサイズが不明なため、ダウンロード中の表示を続けます。',storageProgress:'保存済み {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} バッチ',modelStorageIncomplete:'ローカルモデルデータが不完全です。もう一度ダウンロードしてください。'},
   ko:{downloadProgressSteps:'모델 설치 진행 상황',modelProgressBar:'모델 설치 진행 상황',downloadStepConnect:'모델 서버 연결',downloadStepTransfer:'모델 다운로드',downloadStepStorage:'브라우저 저장 공간에 쓰기',downloadStepLoad:'AI 엔진 불러오기',downloadConnected:'연결되었습니다. 모델을 다운로드합니다…',downloadProgressIndeterminate:'파일 크기를 알 수 없어 다운로드 진행 애니메이션을 표시합니다.',storageProgress:'저장됨 {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} 묶음',modelStorageIncomplete:'로컬 모델 데이터가 불완전합니다. 다시 다운로드해 주세요.'}
 }))Object.assign(I18N[locale],values);
-function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();$('#score-lead').textContent=tr('scoreLeadWhite',{score:`${lastAnalysisScore>=0?'+':''}${lastAnalysisScore.toFixed(1)}`});renderCandidates()}else{renderReviewResults();$('#engine-message').textContent=tr('reviewComplete',{moves:reviewMoveCount})}}}
+function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();$('#score-lead').textContent=tr('scoreLeadWhite',{score:`${lastAnalysisScore>=0?'+':''}${lastAnalysisScore.toFixed(1)}`});renderCandidates()}else{renderReviewResults()}}}
 function updateModelStepper(active,completeThrough=({connect:-1,download:0,save:1,load:2,complete:3}[active]??-1)){
   const steps=document.querySelectorAll('#model-progress-steps li');
   steps.forEach((step,index)=>{const state=index<=completeThrough?'complete':step.dataset.step===active?'active':'pending';step.dataset.state=state;if(state==='active')step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');step.querySelector('.step-indicator').textContent=state==='complete'?'✓':String(index+1)});
@@ -677,6 +735,13 @@ function rebuild() {
 function selectPath(nodes) {
   try {
     installPosition(nodes, replayPath(nodes, applyMove));
+    if (reviewSession?.line[0] === root) {
+      const index = reviewSession.points.findIndex(p => reviewSession.line[p.index] === current);
+      if (index >= 0) {
+        reviewSession.selected = index;
+        renderReviewCursor();
+      }
+    }
   } catch {
     toast(tr('badSgf'));
     return;
@@ -866,7 +931,7 @@ function loadSgfTree(tree, collection = [tree]) {
   refresh();
   if (saveRecovery()) toast(tr('loaded'));
 }
-function refresh(){if (reviewLine.length && reviewLine[0] !== root) {reviewLine=[];renderReviewResults()}if(analysisActive&&engineBoardSize&&engineBoardSize!==boardSize())stopAnalysis();else if(analysisActive&&analysisTargetNode&&(analysisTargetNode!==current||analysisTargetBoard!==board||analysisTargetKomi!==gameKomi()))requestAnalysisRestart();if(ruleEstimateBoard&&(ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5))){ruleEstimate=null;ruleOwnershipMap=null;deadStoneMap=null;ruleEstimateBoard=null;ruleEstimateNode=null;ruleEstimateKomi=null;showRuleEstimate=false;showDeadSuggestions=false}if(engineBoardSize&&engineBoardSize!==boardSize()){terminateEngineWorker();$('#engine-message').textContent=tr('boardSizeChanged')}if(analyzedNode&&(analyzedNode!==current||analyzedBoard!==board||analyzedKomi!==gameKomi())){clearPositionAnalysis();if(engineReady)$('#engine-message').textContent=tr(analysisActive?'analysisRunning':'positionChanged')}updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
+function refresh(){if (reviewSession && (reviewSession.line[0] !== root || reviewSession.komi !== gameKomi())) {reviewSession=null;renderReviewResults()}if(analysisActive&&engineBoardSize&&engineBoardSize!==boardSize())stopAnalysis();else if(analysisActive&&analysisTargetNode&&(analysisTargetNode!==current||analysisTargetBoard!==board||analysisTargetKomi!==gameKomi()))requestAnalysisRestart();if(ruleEstimateBoard&&(ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5))){ruleEstimate=null;ruleOwnershipMap=null;deadStoneMap=null;ruleEstimateBoard=null;ruleEstimateNode=null;ruleEstimateKomi=null;showRuleEstimate=false;showDeadSuggestions=false}if(engineBoardSize&&engineBoardSize!==boardSize()){terminateEngineWorker();$('#engine-message').textContent=tr('boardSizeChanged')}if(analyzedNode&&(analyzedNode!==current||analyzedBoard!==board||analyzedKomi!==gameKomi())){clearPositionAnalysis();if(engineReady)$('#engine-message').textContent=tr(analysisActive?'analysisRunning':'positionChanged')}updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
 function restorePanelOrder(){const panelBox=$('#side-panels'),fallback=['analysis-panel','tree-panel','info-panel'];let order=readStore('ng.panel-order',fallback);if(!Array.isArray(order)||new Set(order).size!==fallback.length||fallback.some(id=>!order.includes(id)))order=fallback;for(const id of order){const panel=document.getElementById(id);if(panel)panelBox.append(panel)}}
 function savePanelOrder(){writeStore('ng.panel-order',[...$('#side-panels').children].map(panel=>panel.id))}
 function bindPanelReordering(){
@@ -926,7 +991,7 @@ function changeVariation(action) {
     history.push(edit);
     nodes = edit.path;
   }
-  reviewLine = [];
+  reviewSession = null;
   renderReviewResults();
   dirty = true;
   selectPath(nodes);
@@ -1498,7 +1563,14 @@ function bind(){
  $('#undo-tree-edit').onclick = () => changeVariation('undo');
  $('#language').onchange=e=>{language=e.target.value;localStorage.removeItem(LANGUAGE_COOKIE);saveLanguageCookie(language);applyLanguage();refresh();refreshModels().catch(error=>console.warn('Could not refresh localized model list',error))};$('#settings-open').onclick=openSettings;
  $('#new-game').onclick=()=>setupNew(Number(prefs.size));$('#import-button').onclick=()=>$('#file-input').click();$('#file-input').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const games=parseSgfBytes(await f.arrayBuffer());if(games.length>1)showGameChooser(games);else loadSgfTree(games[0],games)}catch(err){console.error(err);toast(tr('badSgf'))}e.target.value=''};
- $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=()=>next(0);$('#previous').onclick=previous;$('#next').onclick=()=>next(0);$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=n.children[0];navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;$('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
+ $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=()=>next(0);$('#previous').onclick=previous;$('#next').onclick=()=>next(0);$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=n.children[0];navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;
+ $('#cancel-review').onclick = cancelReview;
+ $('#review-slider').oninput = e => jumpReview(Number(e.target.value));
+ $('#review-curve').onclick = e => {
+   const rect = e.currentTarget.getBoundingClientRect(), length = reviewSession?.points.length;
+   if (length) jumpReview(Math.round(Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))*(length-1)));
+ };
+ $('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
  $('#markup-tool').onchange=e=>{pendingLinePoint=null;$('#markup-label').disabled=e.target.value!=='LB';drawBoard()};$('#markup-label').disabled=true;const canvas=$('#go-board');bindBoardPointers(canvas, {
    pointAt(event) {
      const point = boardPoint(event.clientX, event.clientY);

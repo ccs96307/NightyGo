@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSgf} from '../sgf-core.js';
-import {engineRecord, replayPath, sgfBoardSize} from '../sgf-position.js';
+import {engineRecord, replayPath, reviewFrames, sgfBoardSize} from '../sgf-position.js';
 
 test('ordinary handicap starts with White and explicit PL takes precedence', () => {
   const [root] = parseSgf('(;SZ[9]HA[2]AB[gc][cg])');
@@ -34,4 +34,24 @@ test('AI record preserves setup node boundaries, PL and legacy pass moves', () =
     {op:0,loc:2}, {op:4,loc:0}, {op:4,loc:1}, {op:5,loc:10}, {op:6,loc:0}, {op:0,loc:1},
     {color:1,loc:-1}, {op:3,loc:0}, {op:5,loc:2}, {op:6,loc:0}, {op:0,loc:2},
   ]);
+});
+
+test('long reviews include root moves, pass and setup events but omit annotation-only frames', () => {
+  const [root] = parseSgf('(;SZ[9]B[aa];C[notes];AE[aa]AW[dd]PL[B];B[]'+ ';W[];B[]'.repeat(150)+')');
+  const line = [root];
+  while (line.at(-1).children.length) line.push(line.at(-1).children[0]);
+  let last;
+  for (const frame of reviewFrames(line)) {
+    if (frame.index === 0) assert.equal(frame.move, 1);
+    assert.notEqual(frame.index, 1);
+    if (frame.index === 2) {
+      assert.equal(frame.visible, false);
+      assert.equal(frame.toPlay, 1);
+      assert.equal(frame.move, 1);
+    }
+    if (frame.index < 4) assert.deepEqual(frame.moves, engineRecord(line.slice(0,frame.index+1)));
+    last = frame;
+  }
+  assert.equal(last.move, 302);
+  assert.deepEqual(last.moves, engineRecord(line));
 });

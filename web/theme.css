@@ -763,3 +763,13 @@ body.light .candidate-row:hover, body.light .candidate-row.selected { background
 body.mimi .candidate-row:hover, body.mimi .candidate-row.selected { background: #fff0e5; border-color: #dfaa82; }
 .tree-edit-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .35rem; }
 .tree-edit-actions button:disabled { opacity: .52; cursor: default; }
+
+#review-findings summary { cursor: pointer; font-weight: 650; padding-block: .6em; }
+.review-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4em; }
+#review-rate { font-variant-numeric: tabular-nums; }
+#review-curve { width: 100%; height: 6.5em; overflow: visible; cursor: crosshair; margin-top: .7em; border-block: 1px solid var(--line); }
+#review-curve line { stroke: currentColor; opacity: .35; stroke-dasharray: 3 5; vector-effect: non-scaling-stroke; }
+#review-trace { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#review-dot { fill: currentColor; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#review-slider { width: 100%; margin: .2em 0 .6em; }
+#cancel-review:not([hidden]) { margin-top: .5em; }

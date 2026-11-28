@@ -181,7 +181,8 @@ function refreshVariationControls() {
   const {frames, step, candidate} = variationPreview;
   const move = frames[step].loc;
   const vertex = move === undefined ? '' : move === -1 ? tr('pass') : candidateName(move);
-  $('#variation-step').textContent = [tr('pvTitle'), candidateName(candidate.loc), step + ' / ' + (frames.length - 1), vertex].filter(Boolean).join(' · ');
+  const message = [tr('pvTitle'), candidateName(candidate.loc), step + ' / ' + (frames.length - 1), vertex].filter(Boolean).join(' · ');
+  if ($('#variation-step').textContent !== message) $('#variation-step').textContent = message;
   $('#variation-back').disabled = !step;
   $('#variation-forward').disabled = step === frames.length - 1;
 }
@@ -394,36 +395,42 @@ function updateBoardCandidateCallout() {
 
 function renderCandidates() {
   const list = $('#candidate-list');
-  const previousFocus = document.activeElement.closest('[data-candidate-loc]')?.dataset.candidateLoc;
-  const rows = candidateAnalysis.map((candidate, index) => {
-    const row = document.createElement('li');
-    row.className = 'candidate-row';
-    row.classList.toggle('selected', candidate.loc === selectedCandidateLoc);
-    row.setAttribute('role', 'button');
-    row.tabIndex = 0;
-    row.setAttribute('aria-pressed', String(candidate.loc === selectedCandidateLoc));
-    row.dataset.candidateLoc = candidate.loc;
-    const rate = candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%';
-    for (const [style, text] of [
-      ['rank', index+1], ['coordinate', candidateName(candidate.loc)],
-      ['search-visits', candidate.visits ? tr('candidateVisits', {visits:candidate.visits}) : '—'],
-      ['winrate', rate],
-    ]) {
-      const span = document.createElement('span');
-      span.className = 'candidate-' + style;
-      span.textContent = text;
-      row.append(span);
+  const existing = new Map([...list.children].map(row => [Number(row.dataset.candidateLoc), row]));
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  candidateAnalysis.forEach((candidate, index) => {
+    let row = existing.get(candidate.loc);
+    if (!row) {
+      row = document.createElement('li');
+      row.className = 'candidate-row';
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      row.dataset.candidateLoc = candidate.loc;
+      for (const field of ['rank', 'coordinate', 'search-visits', 'winrate']) {
+        const span = document.createElement('span');
+        span.className = 'candidate-' + field;
+        row.append(span);
+      }
+      row.onclick = () => {
+        const latest = candidateAnalysis.find(item => item.loc === Number(row.dataset.candidateLoc));
+        if (latest?.winrate != null) openVariation(latest);
+      };
+      row.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
+      };
     }
-    row.onclick = () => { if (candidate.winrate != null) openVariation(candidate); };
-    row.onkeydown = event => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
-    };
-    return row;
+    existing.delete(candidate.loc);
+    row.classList.toggle('selected', candidate.loc === selectedCandidateLoc);
+    row.setAttribute('aria-pressed', String(candidate.loc === selectedCandidateLoc));
+    const values = [String(index+1), candidateName(candidate.loc),
+      candidate.visits ? tr('candidateVisits', {visits:candidate.visits}) : '—',
+      candidate.winrate == null ? tr('searching') : (candidate.winrate * 100).toFixed(1) + '%'];
+    values.forEach((value, field) => {
+      if (row.children[field].textContent !== value) row.children[field].textContent = value;
+    });
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
-  list.replaceChildren(...rows);
-  if (previousFocus !== undefined) {
-    rows.find(row => row.dataset.candidateLoc === previousFocus)?.focus({preventScroll:true});
-  }
+  for (const row of existing.values()) row.remove();
+  if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   updateBoardCandidateCallout();
 }
 function refreshAnalysisButton(){const button=$('#analyze-position');if(!button)return;button.textContent=tr(analysisActive?'stopAnalysis':'analyzePosition');button.setAttribute('aria-pressed',String(analysisActive));button.classList.toggle('is-running',analysisActive);button.disabled=!engineReady||analysisStopping||exclusiveAiAction;

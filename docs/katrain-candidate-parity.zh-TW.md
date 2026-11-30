@@ -25,6 +25,15 @@
 
 1. 兩端使用頁首連結的同一份 SGF。其 SHA-256 是 `01ec052228535f3e0c45699e50d92e8940f31f69d2957c65f9afd1080bc8076e`。這份棋譜把 Chinese-OGS 的七個規則欄位寫進 `RU`。原始棋譜使用 `RU[Chinese-OGS]`，KaTrain 1.20 遇到這個別名會送出日本規則。實測只改這項條件，S5 的白勝率就從 17.917% 變為 28.141%。[原始棋譜](../scripts/browser-tests/fixtures/candidate-comparison.sgf) · [KaTrain 的規則解析](https://github.com/sanderland/katrain/blob/f4981cf905cece90085ce4e3967415d0c16d525f/katrain/core/engine.py#L64-L72)
 2. 確認兩端模型 SHA-256 都是 `cfe9842343f43ca2317301c7f53262fbae8f5309bc909576c45d1321a12b7c33`。原生端載入 KaTrain 的 `analysis_config.cfg`，設定 `numAnalysisThreads=1,numSearchThreads=1,nnMaxBatchSize=1,nnRandomize=false,nnForcedSymmetry=0,rootNumSymmetriesToSample=1,forDeterministicTesting=true,openclUseFP16=false`。查詢保留 KaTrain 的 `wideRootNoise=0.04`，不限制搜尋秒數。一般互動模式開啟隨機對稱或多執行緒時，同機第二次搜尋也可能有不同順序。
+   若要在 KaTrain 隨附引擎重播原始查詢，將下列路徑換成本機檔案位置。引擎的分析協定每行讀取一筆 JSON。
+
+   ```bash
+   jq -c . scripts/browser-tests/fixtures/katrain-b11-query.json | \
+     /path/to/katago analysis -model /path/to/kata1-tf3-b11c768-s12502M-d6619M.bin.gz \
+       -config /path/to/katrain/KataGo/analysis_config.cfg \
+       -override-config 'numAnalysisThreads=1,numSearchThreads=1,nnMaxBatchSize=1,nnRandomize=false,nnForcedSymmetry=0,rootNumSymmetriesToSample=1,forDeterministicTesting=true,openclUseFP16=false'
+   ```
+
 3. 網頁端可用下列指令對正式站取樣。它會檢查實際載入的模型雜湊、使用硬體 WebGPU、核對棋譜與實際訪問次數，並列出兩份前八名聯集中的每一手。
 
 ```bash

@@ -50,6 +50,7 @@ const browser=await chromium.launch({channel:'chrome',args:values.cpu?
   ['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface']});
 try {
   const page=await browser.newPage({serviceWorkers:'block'});
+  page.on('console',msg=>{if(msg.type()==='error')console.error('Chrome:',msg.text());});
   await page.exposeFunction('report',message=>console.error(message));
   await page.goto(values.url);
   const result=await page.evaluate(async args=>{
@@ -59,7 +60,7 @@ try {
       const bytes=await crypto.subtle.digest('SHA-256',await response.arrayBuffer());
       return [...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');
     };
-    const [workerSha256,wasmSha256]=await Promise.all(['engine-worker.js','assets/engine/kataeval.wasm'].map(sourceHash));
+    const [workerSha256,glueSha256,wasmSha256]=await Promise.all(['engine-worker.js','assets/engine/kataeval.js','assets/engine/kataeval.wasm'].map(sourceHash));
     const adapter=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
     if (!cpu&&(!adapter || adapter.info.isFallbackAdapter || /swiftshader|llvmpipe/i.test(adapter.info.description))) throw Error('A hardware WebGPU adapter is required');
     const device=cpu ? {backend:'WASM CPU'} : {backend:'WebGPU',vendor:adapter.info.vendor,
@@ -103,10 +104,14 @@ try {
         if(warmed.rootVisits!==visits-probe)throw Error('Root warm-up missed the fixed budget: '+warmed.rootVisits);
         await window.report('Root warm-up complete · '+warmed.rootVisits+' visits');
       }
-      const seen=new Map();let summary;
+      const seen=new Map();let summary, lastReported=0;
       const started=performance.now();
       const data=await request('analyzeCandidates',{...position,visits:legacy?probe:visits,
         maxSearchTimeMs:time,continuous:legacy,includeRootUpdates:true,candidateLocs:top},(msg,resolve,reject)=>{
+        if(Number.isFinite(msg.rootVisits) && msg.rootVisits>=lastReported+32) {
+          lastReported=msg.rootVisits;
+          window.report(lastReported+' root visits');
+        }
         if(msg.type==='analysisRoot') summary=msg;
         if(msg.type==='analysisCandidate') seen.set(msg.candidate.loc,msg.candidate);
         if(msg.type==='analysisProgress') window.report('Candidate '+msg.current+'/'+msg.total);
@@ -117,7 +122,7 @@ try {
       });
       if(data.rootVisits!==visits)throw Error('Root visits '+data.rootVisits+' did not match '+visits);
       if(data.candidates.length!==8)throw Error('Expected eight candidates, got '+data.candidates.length);
-      return {device,loaded,workerSha256,wasmSha256,raw,roundSeconds:(performance.now()-started)/1000,
+      return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,roundSeconds:(performance.now()-started)/1000,
         root:{visits:data.rootVisits,winrate:data.rootWinrate,scoreLead:data.rootScoreLead},candidates:data.candidates};
     }finally{worker.terminate();}
   },{checkRaw:modelSha256===b11,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});

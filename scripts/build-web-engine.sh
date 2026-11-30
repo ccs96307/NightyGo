@@ -51,6 +51,9 @@ fi
 # Emscripten 7 requires em++ for the Dawn/WebGPU final link. Upstream currently
 # uses emcc; patch only this disposable checkout and keep the pinned source intact.
 sed -i 's/^emcc "${OBJS\[@\]}"/em++ "${OBJS[@]}"/' "$SOURCE_DIR/scripts/build-eval.sh"
+# WebGPU suspends the recursive KataGo playout at a leaf. Asyncify saves that
+# call chain in a separate buffer; its default 4 KiB overflows on deep lines.
+sed -i 's/-sASYNCIFY -sALLOW_MEMORY_GROWTH/-sASYNCIFY -sASYNCIFY_STACK_SIZE=1048576 -sALLOW_MEMORY_GROWTH/' "$SOURCE_DIR/scripts/build-eval.sh"
 # A failed compilation must not be mistaken for a successful build from old output.
 rm -f "$SOURCE_DIR/web/demo/kataeval.js" "$SOURCE_DIR/web/demo/kataeval.wasm"
 set +e

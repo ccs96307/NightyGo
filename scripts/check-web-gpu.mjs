@@ -38,14 +38,16 @@ async function checkInBrowser() {
     if (!loaded.gpu) throw Error('The WebGPU backend did not load');
     const start = {moves:[], toPlay:1, komi:6.5};
     const first = await request('analyze', start);
-    const candidateLocs = first.candidates.slice(0, 2).map(c => c.loc);
-    const options = {...start, candidateLocs, visits:4, maxSearchTimeMs:10000};
-    await request('analyzeCandidates', options);
-    await request('analyzeCandidates', options);
-    const child = {moves:[{color:1, loc:candidateLocs[0]}], toPlay:2, komi:6.5};
+    const options = {...start, visits:8, maxSearchTimeMs:60000};
+    const snapshot = await request('analyzeCandidates', options);
+    const resumed = await request('analyzeCandidates', options);
+    if (snapshot.rootVisits !== 8 || resumed.rootVisits !== 16) throw Error('Incorrect root search budget');
+    const best = resumed.candidates[0];
+    if (!best || !best.visits || best.pv[0] !== best.loc) throw Error('Missing searched continuation');
+    const child = {moves:[{color:1, loc:best.loc}], toPlay:2, komi:6.5};
     await request('analyze', child);
-    const search = await request('search', {...child, visits:2, maxSearchTimeMs:10000});
-    if (search.rootVisits < 10) throw Error('Played subtree did not retain eight visits');
+    const search = await request('search', {...child, visits:2, maxSearchTimeMs:60000});
+    if (search.rootVisits < best.visits + 2) throw Error('Played subtree lost its visits');
     const repeat = await request('analyze', start);
     for (const key of ['value','ownership']) {
       const delta = Math.max(...first[key].map((v,i) => Math.abs(v - repeat[key][i])));

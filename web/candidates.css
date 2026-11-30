@@ -1,6 +1,6 @@
 /* Use the same point-loss swatch in the move list and on the board. */
 .candidate-row {
-  grid-template-areas: "rank coordinate visits win" "rank loss visits win";
+  grid-template-areas: "rank coordinate visits win" "rank loss loss loss";
   row-gap: 0;
 }
 .candidate-rank { grid-area: rank; }

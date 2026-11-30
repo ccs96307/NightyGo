@@ -56,109 +56,86 @@ async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
     for (const ptr of [policy, value, owner]) moduleInstance._free(ptr);
   }
 }
-const ANY_MOVE = -2;
 const yieldToWorker = () => new Promise(resolve => setTimeout(resolve, 0));
+const GTP_COLUMNS = 'ABCDEFGHJKLMNOPQRSTUVWXYZ';
 
-// One WASM step keeps the native PUCT tree and returns its actual visit counts.
-// Small, timed batches let a position change interrupt even a high-visit profile.
-async function searchStep(move, visits) {
-  const pvCap = 24;
-  const counts = moduleInstance._malloc(8), rates = moduleInstance._malloc(8), leads = moduleInstance._malloc(8);
-  const line = moduleInstance._malloc(4 * pvCap), length = moduleInstance._malloc(4);
-  try {
-    const args = [move, visits, 80, counts, rates, line, pvCap, length, leads];
-    const ok = await moduleInstance.ccall('kgeSearchStep', 'number', args.map(() => 'number'), args, {async:true});
-    if (!ok) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
-    return {
-      visits: moduleInstance.HEAP32[counts >> 2], rootVisits: moduleInstance.HEAP32[(counts >> 2) + 1],
-      winrate: moduleInstance.HEAPF32[rates >> 2], rootWinrate: moduleInstance.HEAPF32[(rates >> 2) + 1],
-      scoreLead: moduleInstance.HEAPF32[leads >> 2], rootScoreLead: moduleInstance.HEAPF32[(leads >> 2) + 1],
-      pv: Array.from(moduleInstance.HEAP32.subarray(line >> 2, (line >> 2) + moduleInstance.HEAP32[length >> 2])),
-    };
-  } finally {
-    [counts, rates, leads, line, length].forEach(ptr => moduleInstance._free(ptr));
+function boardLocation(vertex) {
+  if (vertex === 'pass') return -1;
+  const column = GTP_COLUMNS.indexOf(vertex[0]);
+  const row = boardSize - Number(vertex.slice(1));
+  if (column < 0 || column >= boardSize || !Number.isInteger(row) || row < 0 || row >= boardSize) {
+    throw Error('Invalid KataGo analysis coordinate: ' + vertex);
   }
+  return row * boardSize + column;
 }
 
-function rootMoveOrder() {
-  const cap = boardSize * boardSize + 1;
-  const out = moduleInstance._malloc(cap * 4);
-  try {
-    const n = moduleInstance._kgeRootOrder(out, cap);
-    return Array.from(moduleInstance.HEAP32.subarray(out >> 2, (out >> 2) + n), loc => loc < 0 ? cap-1 : loc);
-  } finally {
-    moduleInstance._free(out);
-  }
+async function advanceTree(visits) {
+  const count = await moduleInstance.ccall('kgeKataStep', 'number', ['number'], [visits], {async:true});
+  if (count < 0) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+  return count;
 }
 
-async function deepen(move, budget, milliseconds, shouldStop, onSample) {
-  const start = performance.now();
-  let snapshot = await searchStep(move, 0);
-  const target = snapshot.visits + Math.max(1, budget);
-  let batch = snapshot.visits ? Math.min(4, inferenceBatchLimit) : 1;
-  let lastPublished = -Infinity;
-  do {
-    if (shouldStop()) break;
-    const before = performance.now(), oldVisits = snapshot.visits;
-    snapshot = await searchStep(move, Math.min(batch, target - oldVisits));
-    await yieldToWorker();
-    if (shouldStop()) break;
-    const now = performance.now(), finished = snapshot.visits >= target || now - start >= milliseconds;
-    if (finished || now - lastPublished >= 200) {
-      onSample?.(snapshot);
-      lastPublished = now;
-    }
-    if (finished || snapshot.visits <= oldVisits) break;
-    // Target a short interruptible GPU/CPU batch, at most one native NN batch.
-    batch = Math.max(1, Math.min(inferenceBatchLimit, Math.round(60 * (snapshot.visits - oldVisits) / Math.max(1, now - before))));
-  } while (true);
-  return snapshot;
+function treeSnapshot(toPlay) {
+  const json = moduleInstance.ccall('kgeKataSnapshot', 'string', [], []);
+  if (!json) throw Error(moduleInstance.ccall('kgeError', 'string', [], []));
+  const {rootInfo, moveInfos, ownership} = JSON.parse(json);
+  // KaTrain reads KataGo's "order". Weight, edge visits and play selection
+  // can differ, so sorting by visits or win rate would change the ranking.
+  const candidates = moveInfos.sort((a, b) => a.order - b.order).slice(0, 8).map(move => {
+    const loc = boardLocation(move.move);
+    return {loc:loc === -1 ? boardSize * boardSize : loc, visits:move.visits,
+      winrate:move.winrate, scoreLead:move.scoreLead, pv:move.pv.map(boardLocation)};
+  });
+  return {rootVisits:rootInfo.visits, rootWinrate:rootInfo.winrate, rootScoreLead:rootInfo.scoreLead,
+    rootBestLoc:candidates[0]?.loc ?? null, candidates,
+    ownership:toPlay === 1 ? ownership.map(value => -value) : ownership};
 }
 
-async function searchMoves({moves, toPlay, komi, rules, handicap, visits, maxSearchTimeMs = 15000}, shouldStop = () => false) {
-  const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
-  const result = await deepen(ANY_MOVE, visits, maxSearchTimeMs, shouldStop);
-  return {...result, rulesFallback, best: result.pv[0] ?? -1, stopped: shouldStop()};
-}
-
-async function analyzeCandidates({moves, toPlay, komi, rules, handicap, candidateLocs, visits = 128,
+async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits = 128,
   maxSearchTimeMs = 15000, continuous = false, includeRootUpdates = false}, onUpdate, shouldStop) {
-  const candidates = new Map();
-  const total = candidateLocs.length;
-  let round = 0, rulesFallback, rootSummary = {};
-  let activeLocs = candidateLocs.slice();
-  if (total && !shouldStop()) {
-    rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
-    const timeSlice = maxSearchTimeMs / (total + 1);
-    do {
-      round++;
-      // Let the policy-guided root pick its own moves. Equal-budget probes
-      // below cannot bias its score, winrate or most-visited recommendation.
-      const principal = await deepen(ANY_MOVE, visits, timeSlice, shouldStop);
-      if (shouldStop()) break;
-      const rootOrder = rootMoveOrder();
-      if (continuous && includeRootUpdates) activeLocs = [...new Set([...rootOrder, ...candidateLocs])].slice(0, total);
-      for (const loc of candidates.keys()) if (!activeLocs.includes(loc)) candidates.delete(loc);
-      rootSummary = {rootVisits:principal.rootVisits, rootWinrate:principal.rootWinrate,
-        rootScoreLead:principal.rootScoreLead, rootBestLoc:rootOrder[0] ?? null, rootOrder, candidateLocs:activeLocs};
-      if (includeRootUpdates) onUpdate({type:'analysisRoot', round, ...rootSummary});
-      for (const [index, loc] of activeLocs.entries()) {
-        if (shouldStop()) break;
-        const move = loc === boardSize * boardSize ? -1 : loc;
-        onUpdate({type:'analysisProgress', current:index+1, total, loc, round});
-        await deepen(move, visits, timeSlice, shouldStop, snapshot => {
-          const {visits, winrate, scoreLead, pv} = snapshot;
-          const candidate = {loc, visits, winrate, scoreLead, pv};
-          candidates.set(loc, candidate);
-          onUpdate({type:'analysisCandidate', candidate, ...rootSummary});
-        });
+  if (!Number.isSafeInteger(visits) || visits < 1 || !(maxSearchTimeMs > 0)) throw Error('Invalid search budget');
+  let latest = {candidates:[], rootVisits:0, rootBestLoc:null}, rounds = 0;
+  if (shouldStop()) return {...latest, rounds, stopped:true};
+  const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
+  let count = await advanceTree(0), batch = 1, lastPublished = -Infinity;
+  // The budget is for the entire root. A resumed round adds visits to the
+  // retained tree, whose children all come from the same instant in time.
+  do {
+    const target = count + visits, deadline = performance.now() + maxSearchTimeMs;
+    rounds++;
+    while (count < target && !shouldStop()) {
+      const before = performance.now(), prior = count;
+      count = await advanceTree(Math.min(batch, target - count));
+      await yieldToWorker();
+      const now = performance.now();
+      const finished = count >= target || now >= deadline || count <= prior;
+      if (!shouldStop() && (finished || now - lastPublished >= 250)) {
+        latest = treeSnapshot(toPlay);
+        if (continuous && includeRootUpdates) {
+          // Tabs opened before the service worker update expect per-move messages.
+          // Every one is drawn from this same snapshot.
+          const order = latest.candidates.map(move => move.loc);
+          onUpdate?.({type:'analysisRoot', round:rounds, ...latest, rootOrder:order, candidateLocs:order});
+          for (const candidate of latest.candidates) onUpdate?.({type:'analysisCandidate', candidate});
+        } else {
+          onUpdate?.({type:'analysisRoot', round:rounds, ...latest});
+        }
+        lastPublished = now;
       }
-      if (!shouldStop()) onUpdate({type:'analysisRound', round});
-    } while (continuous && !shouldStop());
-  }
-  const order = [...new Set([...(rootSummary.rootOrder || []), ...activeLocs])];
-  return {rulesFallback, ...rootSummary, candidates:order.filter(loc => candidates.has(loc)).map(loc => candidates.get(loc)),
-    rounds:round, stopped:shouldStop()};
+      if (count <= prior) return {...latest, rounds, rulesFallback, stopped:shouldStop()};
+      batch = Math.max(1, Math.min(16, Math.round(60 * (count - prior) / Math.max(1, now - before))));
+      if (finished) break;
+    }
+  } while (continuous && !shouldStop());
+  return {...latest, rounds, rulesFallback, stopped:shouldStop()};
+}
+
+async function searchMoves(options, shouldStop) {
+  const result = await analyzeCandidates({...options, continuous:false}, null, shouldStop);
+  const first = result.candidates[0];
+  if (!first && !result.stopped) throw Error('KataGo did not return a move');
+  const best = first && first.loc !== boardSize * boardSize ? first.loc : -1;
+  return {...result, best, visits:result.rootVisits, winrate:result.rootWinrate};
 }
 let requestQueue=Promise.resolve();
 self.onmessage=({data})=>{

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'nightygo-web-v';
-const CACHE = CACHE_PREFIX + '35';
+const CACHE = CACHE_PREFIX + '36';
 const ROOT = new URL('./', self.location.href);
 const FILES = ['./', './index.html', './styles.css', './theme.css?v=30', './candidates.css', './candidate-marks.js', './app.js', './ai-config.js', './model-storage.js', './placement-input.js', './pv-preview.js', './sgf-core.js', './recovery.js', './sgf-position.js', './move-legality.js', './go-rules.js', './engine-worker.js', './assets/engine/kataeval.js', './assets/engine/kataeval.wasm', './manifest.webmanifest', './icon.svg',
   './assets/sounds/go_stone_01.wav', './assets/sounds/go_stone_02.wav', './assets/sounds/go_stone_03.wav',

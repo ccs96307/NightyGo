@@ -5,26 +5,25 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../engine-worker.js', import.meta.url), 'utf8');
 
-// A fake native tree only advances when the worker asks for more visits.
-// A separate event queue makes cancellation deterministic on synchronous CPU backends.
 function workerFixture() {
-  const messages = [];
-  const timers = [];
-  let now = 0;
+  const messages = [], timers = [];
+  let now = 0, visits = 0;
   const self = {postMessage: data => messages.push(data)};
   const context = vm.createContext({self, importScripts() {}, setTimeout: fn => timers.push(fn),
     performance: {now: () => ++now}});
   vm.runInContext(source, context);
-  vm.runInContext(`
-    preparePosition = () => {};
-    rootMoveOrder = () => [20,10];
-    const counts = new Map();
-    searchStep = async (move, increment) => {
-      const visits = (counts.get(move) || 0) + increment;
-      counts.set(move, visits);
-      return {visits, scoreLead:2.5, winrate:0.8, pv:visits ? [move, 3] : [], rootVisits:counts.get(-2) || 0, rootScoreLead:6.5, rootWinrate:0.7};
-    };
-  `, context);
+  context.engine = {
+    ccall(name, _type, _types, args) {
+      if (name === 'kgeKataStep') return (visits += args[0]);
+      if (name !== 'kgeKataSnapshot') throw Error(name);
+      // Intentionally neither visits nor win rate order. PV includes the first move and a pass.
+      return JSON.stringify({ownership:[-.3,.8],rootInfo:{visits,winrate:.7,scoreLead:6.5}, moveInfos:[
+        {order:1,move:'T1',visits:Math.floor(visits/3),winrate:.82,scoreLead:3.5,pv:['T1','pass']},
+        {order:0,move:'Q4',visits:Math.floor(visits/4),winrate:.73,scoreLead:5.5,pv:['Q4','Q16']},
+      ]});
+    },
+  };
+  vm.runInContext('preparePosition = () => {}; moduleInstance = engine;', context);
   return {
     messages,
     post: data => self.onmessage({data}),
@@ -38,50 +37,51 @@ function workerFixture() {
 }
 
 const request = requestId => ({
-  type:'analyzeCandidates', requestId, moves:[], toPlay:1, komi:6.5,
-  candidateLocs:[10,20], visits:1, continuous:true,
+  type:'analyzeCandidates', requestId, moves:[], toPlay:2, komi:6.5, visits:16,
 });
 
-test('stop interrupts a CPU batch, and the next search continues real counts with inclusive PV', async () => {
+test('one budget yields one ranked snapshot with side-to-move win rates, leads and PVs', async () => {
   const worker = workerFixture();
   worker.post(request(1));
-  await worker.tick();
-  await worker.tick();
-  worker.post({type:'stopAnalysis', throughRequestId:1});
-  worker.post({...request(2), continuous:false});
-  for (let i = 0; i < 6; i++) await worker.tick();
+  for (let i=0; i<8; i++) await worker.tick();
   await worker.done();
-  const candidates = id => worker.messages.filter(m => m.requestId === id && m.type === 'analysisCandidate');
-  assert.deepEqual(candidates(1).map(m => m.candidate.loc), [10]);
-  assert.deepEqual(candidates(2).map(m => m.candidate.loc), [10,20]);
-  for (const {candidate, rootWinrate} of candidates(2)) {
-    assert.equal(candidate.visits, 2);
-    assert.equal(candidate.winrate, 0.8);
-    assert.equal(candidate.pv[0], candidate.loc);
-    assert.equal(rootWinrate, 0.7);
-  }
+  const result = worker.messages.at(-1).result;
+  assert.equal(result.rootVisits,16);
+  assert.equal(result.rootBestLoc,300);
+  assert.equal(result.rootWinrate,.7);
+  assert.equal(result.rootScoreLead,6.5);
+  assert.deepEqual(Array.from(result.ownership),[-.3,.8]);
+  const actual = JSON.parse(JSON.stringify(result.candidates));
+  assert.deepEqual(actual, [
+    {loc:300,visits:4,winrate:.73,scoreLead:5.5,pv:[300,72]},
+    {loc:360,visits:5,winrate:.82,scoreLead:3.5,pv:[360,-1]},
+  ]);
+  const updates = worker.messages.filter(m => m.type === 'analysisRoot');
+  assert.deepEqual(JSON.parse(JSON.stringify(updates.at(-1).candidates)),actual);
+});
+
+test('continuous analysis stops between batches and resumes from retained root visits', async () => {
+  const worker = workerFixture();
+  worker.post({...request(1),continuous:true});
+  for (let i=0; i<4; i++) await worker.tick();
+  worker.post({type:'stopAnalysis', throughRequestId:1});
+  worker.post({...request(2),type:'search',toPlay:1});
+  for (let i=0; i<8; i++) await worker.tick();
+  await worker.done();
+  const stopped = worker.messages.find(m => m.type === 'analyzeCandidates');
+  assert.equal(stopped.result.stopped,true);
+  const next = worker.messages.at(-1).result;
+  assert.ok(next.visits >= stopped.result.rootVisits + 16);
+  assert.equal(next.best,300);
+  assert.deepEqual(Array.from(next.ownership),[.3,-.8]);
+  assert.equal(next.winrate,.7);
 });
 
 test('a cancellation arriving before dispatch also stops the queued request', async () => {
   const worker = workerFixture();
   worker.post(request(5));
-  worker.post({type:'stopAnalysis'}); // Already-open pages send the legacy form.
+  worker.post({type:'stopAnalysis'});
   await worker.done();
   assert.equal(worker.messages.at(-1).result.stopped, true);
-  assert.equal(worker.messages.filter(m => m.type === 'analysisCandidate').length, 0);
-});
-
-test('free search can recommend a move outside the policy shortlist and supplies point leads', async () => {
-  const worker = workerFixture();
-  worker.post({...request(7), candidateLocs:[10], includeRootUpdates:true});
-  for (let i=0; i<3; i++) await worker.tick();
-  worker.post({type:'stopAnalysis', throughRequestId:7});
-  await worker.tick();
-  await worker.done();
-  const root = worker.messages.find(row => row.type === 'analysisRoot');
-  assert.equal(root.rootBestLoc, 20);
-  assert.equal(root.rootScoreLead, 6.5);
-  const final = worker.messages.at(-1).result;
-  assert.deepEqual(Array.from(final.candidates, row => row.loc), [20]);
-  assert.equal(final.candidates[0].scoreLead, 2.5);
+  assert.equal(worker.messages.length,1);
 });

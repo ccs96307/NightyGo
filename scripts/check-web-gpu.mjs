@@ -36,6 +36,22 @@ async function checkInBrowser() {
     const bytes = await (await fetch('/model.bin.gz')).arrayBuffer();
     const loaded = await request('load', {size:9, bytes});
     if (!loaded.gpu) throw Error('The WebGPU backend did not load');
+    if (bytes.byteLength < 4_000_000) {
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const hex = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
+      if (hex === 'f5d32604e3675c480c7c8f6aa579a1ea857135628a0afccc8fa56330fbacd38d') {
+        // This 9x9 fight takes 4,168 bytes of Asyncify save space on a real
+        // neural leaf. The old 4 KiB limit aborted before completing 768 visits.
+        const line = 'C4 G2 F2 E1 A8 J8 E5 A2 E3 E9 A5 C8 D3 F7 B4 D7 E7 H5 D9 H2 H8 F8 E6 H6'.split(' ');
+        const moves = line.map((gtp, i) => ({
+          color: 1 + i % 2,
+          loc: (9 - Number(gtp.slice(1))) * 9 + 'ABCDEFGHJ'.indexOf(gtp[0]),
+        }));
+        const deep = await request('analyzeCandidates', {moves, toPlay:1, komi:6.5, rules:'Chinese',
+          visits:768, maxSearchTimeMs:240000});
+        if (deep.rootVisits !== 768) throw Error('Interrupted during a deep GPU playout at ' + deep.rootVisits + ' visits');
+      }
+    }
     const start = {moves:[], toPlay:1, komi:6.5};
     const first = await request('analyze', start);
     const options = {...start, visits:8, maxSearchTimeMs:60000};
@@ -113,7 +129,7 @@ const browser = spawn(process.argv[3] || 'google-chrome', [
 const exited = new Promise(resolve => browser.on('close', resolve));
 browser.on('error', finish.reject);
 browser.on('exit', code => finish.reject(Error('Chrome exited with '+code)));
-const timeout = setTimeout(() => finish.reject(Error('WebGPU inference timed out')), 120000);
+const timeout = setTimeout(() => finish.reject(Error('WebGPU inference timed out')), 270000);
 try {
   console.log(await result);
 } finally {

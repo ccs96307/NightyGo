@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkThresholds,compare} from '../../scripts/browser-tests/candidate-report.mjs';
 
+import {canonicalRules} from '../../scripts/browser-tests/parity-fixture.mjs';
+
 const moves = ['A1','B1','C1','D1','E1','F1','G1','H1'];
 function snapshot(coordinates) {
   return {modelSha256:'same-model',sgfSha256:'same-game',rules:'Chinese-OGS',komi:6.5,currentPlayer:'W',
@@ -39,4 +41,11 @@ test('gates every candidate and rejects absence or swaps for exact rank', () => 
   assert.throws(()=>checkThresholds(r,{maxWinrateDeltaPp:5}));
   assert.throws(()=>checkThresholds(r,{maxLeadDelta:1}));
   assert.doesNotThrow(()=>checkThresholds(r,{exactRank:true,maxWinrateDeltaPp:7,maxLeadDelta:2}));
+});
+
+test('normalizes the full KaTrain JSON rule descriptor without conflating different settings', () => {
+  const descriptor={tax:'NONE',ko:'POSITIONAL',whiteHandicapBonus:'N',scoring:'AREA',friendlyPassOk:true,hasButton:false,suicide:false};
+  assert.equal(canonicalRules(descriptor),canonicalRules('Chinese-OGS'));
+  assert.equal(canonicalRules(JSON.stringify(descriptor)),canonicalRules(descriptor));
+  assert.notEqual(canonicalRules({...descriptor,suicide:true}),canonicalRules(descriptor));
 });

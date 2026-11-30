@@ -4,19 +4,16 @@
 import assert from 'node:assert/strict';
 import {createReadStream} from 'node:fs';
 import http from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {basename} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright-core';
-import {b6,b11} from './parity-models.mjs';
-import {parseSgf} from '../../web/sgf-core.js';
-import {engineRecord, sgfBoardSize} from '../../web/sgf-position.js';
+import {b6,b11,readPosition,canonicalRules} from './parity-fixture.mjs';
 
 const {values} = parseArgs({options:{
   url:{type:'string',default:'http://127.0.0.1:8000/'}, model:{type:'string'},
   visits:{type:'string',default:'1024'}, legacy:{type:'boolean'}, cpu:{type:'boolean'},
-  'legacy-probe-visits':{type:'string',default:'32'},
+  sgf:{type:'string'}, 'legacy-probe-visits':{type:'string',default:'32'},
 }});
 if (!values.model) throw Error('Use --model /path/to/kata1-tf3-b11c768-s12502M-d6619M.bin.gz');
 const visits=Number(values.visits), probe=Number(values['legacy-probe-visits']);
@@ -26,14 +23,10 @@ const sha = createHash('sha256');
 for await (const chunk of createReadStream(values.model)) sha.update(chunk);
 const modelSha256 = sha.digest('hex');
 assert.ok([b6,b11].includes(modelSha256),'Unexpected weights; supply the official B11 or B6 network');
-const fixture=await readFile(new URL('./fixtures/candidate-comparison.sgf',import.meta.url));
-const sgfSha256=createHash('sha256').update(fixture).digest('hex');
-const [root]=parseSgf(fixture.toString('utf8'));
-const line=[root];
-while (line.at(-1).children.length) line.push(line.at(-1).children[0]);
-const size=sgfBoardSize(root), moves=engineRecord(line), toPlay=2;
-assert.equal(moves.length,21);assert.equal(moves.at(-1).color,1);
-const rules=root.props.RU[0], komi=Number(root.props.KM[0]);
+const position = await readPosition(values.sgf), reference = await readPosition();
+const {sgfSha256,size,moves,toPlay,komi,rules,handicap} = position;
+const checkRaw = modelSha256===b11 && size===reference.size && toPlay===reference.toPlay &&
+  komi===reference.komi && canonicalRules(rules)===canonicalRules(reference.rules) && JSON.stringify(moves)===JSON.stringify(reference.moves);
 const served = !values.url.startsWith('https:');
 let modelServer;
 let modelUrl = new URL('assets/models/'+basename(values.model),values.url).href;
@@ -89,7 +82,7 @@ try {
       const loaded=await request('load',{bytes,size});
       if (loaded.gpu===cpu) throw Error('Wrong backend: '+JSON.stringify(loaded));
       await window.report('Loaded '+JSON.stringify(device)+' · inference batch '+loaded.inferenceBatchLimit);
-      const position={moves,toPlay,komi,rules,handicap:0}, time=3600000;
+      const position={moves,toPlay,komi,rules,handicap:args.handicap}, time=3600000;
       const initial=await request('analyze',position);
       if (initial.rulesFallback) throw Error('Unsupported benchmark rules');
       const raw={whiteWinrate:initial.whiteWinrate,whiteScoreLead:initial.value[4]};
@@ -125,13 +118,13 @@ try {
       return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,roundSeconds:(performance.now()-started)/1000,
         root:{visits:data.rootVisits,winrate:data.rootWinrate,scoreLead:data.rootScoreLead},candidates:data.candidates};
     }finally{worker.terminate();}
-  },{checkRaw:modelSha256===b11,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});
+  },{checkRaw,handicap,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});
   const coord=loc=>loc===-1||loc===size*size?'pass':'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%size]+(size-Math.floor(loc/size));
   const {root:rootInfo,candidates,...metadata}=result;
-  const snapshot={fixture:'candidate-comparison.sgf',sgfSha256,model:basename(values.model),modelSha256,
+  const snapshot={fixture:position.name,sgfSha256,model:basename(values.model),modelSha256,
     source:values.url,browser:browser.version(),engine:values.legacy?'legacy-web':'web',
     requestedRootVisits:visits,childVisits:values.legacy?'independent probes':'shared tree child visits',
-    ...(values.legacy?{probeVisits:probe}:{}),rules,komi,currentPlayer:'W',
+    ...(values.legacy?{probeVisits:probe}:{}),rules,komi,currentPlayer:toPlay===1?'B':'W',
     ...metadata,rootInfo,moveInfos:candidates.map((c,order)=>({order,move:coord(c.loc),visits:c.visits,
       winrate:c.winrate,scoreLead:c.scoreLead,pv:c.pv.map(coord)}))};
   console.log(JSON.stringify(snapshot,null,2));

@@ -62,6 +62,12 @@ jobs:
           trap 'kill "$server_pid"' EXIT
           node scripts/browser-tests/variation.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
           node scripts/browser-tests/theme.mjs http://127.0.0.1:8000/
+          node scripts/browser-tests/candidate-ranks.mjs --url http://127.0.0.1:8000/ \
+            --model vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz \
+            --cpu --visits 128 > "$RUNNER_TEMP/candidate-ranks.json"
+          node scripts/browser-tests/candidate-report.mjs \
+            --native scripts/browser-tests/fixtures/katrain-b6-128.json --web "$RUNNER_TEMP/candidate-ranks.json" \
+            --exact-rank --max-winrate-delta-pp 0.05 --max-lead-delta 0.03
       - name: Bundle downloadable KataGo networks for same-origin installation
         run: |
           mkdir -p web/assets/models

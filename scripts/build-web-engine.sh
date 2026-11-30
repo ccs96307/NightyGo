@@ -32,17 +32,20 @@ if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
   fi
   cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
 fi
-# Winograd kernels cache transformed weights for the entire model lifetime.
-for gpu_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch"; do
-  if ! git -C "$SOURCE_DIR" apply --reverse --check "$gpu_patch" 2>/dev/null; then
-    git -C "$SOURCE_DIR" apply "$gpu_patch"
+# Apply the GPU fixes and enable the upstream NN and search sources in one worker.
+for engine_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch" "$ROOT/scripts/katago-browser-single-worker.patch"; do
+  if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
+    git -C "$SOURCE_DIR" apply "$engine_patch"
   fi
 done
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
+cp "$ROOT/scripts/katago-browser-kata-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-kata-search.inc"
+# Setup provides the same analysis-mode defaults as the native JSON engine.
+echo program/setup.cpp > "$SOURCE_DIR/cpp/kataeval/nightygo-sources.txt"
 # Match the 2–25 board sizes accepted by the SGF editor.
 sed -i 's/CFLAGS=( -O2 /CFLAGS=( -DCOMPILE_MAX_BOARD_LEN=25 -O2 /' "$SOURCE_DIR/scripts/build-eval.sh"
-if [[ ! -f /usr/include/eigen3/Eigen/Dense ]]; then
+if [[ ! -f "${EIGEN3_INCLUDE_DIR:-/usr/include/eigen3}/Eigen/Dense" ]]; then
   echo 'Install Eigen 3 headers (for example: apt install libeigen3-dev).' >&2; exit 2
 fi
 # Emscripten 7 requires em++ for the Dawn/WebGPU final link. Upstream currently
@@ -51,7 +54,7 @@ sed -i 's/^emcc "${OBJS\[@\]}"/em++ "${OBJS[@]}"/' "$SOURCE_DIR/scripts/build-ev
 # A failed compilation must not be mistaken for a successful build from old output.
 rm -f "$SOURCE_DIR/web/demo/kataeval.js" "$SOURCE_DIR/web/demo/kataeval.wasm"
 set +e
-EMSDK_DIR="$SDK" B5_NET= B20_NET= B18_NET= bash "$SOURCE_DIR/scripts/build-eval.sh"
+NIGHTYGO_SINGLE_WORKER=1 EMSDK_DIR="$SDK" B5_NET= B20_NET= B18_NET= bash "$SOURCE_DIR/scripts/build-eval.sh"
 build_status=$?
 set -e
 if [[ "$build_status" -ne 0 && ( ! -s "$SOURCE_DIR/web/demo/kataeval.js" || ! -s "$SOURCE_DIR/web/demo/kataeval.wasm" ) ]]; then

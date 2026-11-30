@@ -62,7 +62,10 @@ size_t trimTree(SNode* node, int depth, int cutoff) {
 }
 }  // namespace
 
+#include "nightygo-kata-search.inc"
+
 static void recordPositionChanged(const RecordPosition* before, const RecordPosition& after) {
+  updateKataPosition(before, after);
   Tree principal(nullptr, freeTree), probe(nullptr, freeTree);
   if(before) {
     principal = takeContinuation(principalTree, *before, after);

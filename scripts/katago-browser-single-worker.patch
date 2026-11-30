@@ -1,0 +1,96 @@
+--- a/cpp/neuralnet/nneval.cpp
++++ b/cpp/neuralnet/nneval.cpp
+@@ -1,6 +1,13 @@
+ #include "../neuralnet/nneval.h"
+ #include "../neuralnet/modelversion.h"
+ #include "../core/test.h"
++
++// Linked from the NightyGo single-worker KataGo adapter. It borrows the already
++// loaded model and directly executes the same forward pass used by raw eval.
++#ifdef NIGHTYGO_SINGLE_WORKER
++LoadedModel* nightygoLoadedModel();
++void nightygoForward(NNResultBuf& buf);
++#endif
+ 
+ using namespace std;
+ 
+@@ -133,18 +140,24 @@
+     std::sort(gpuIdxs.begin(), gpuIdxs.end());
+     auto last = std::unique(gpuIdxs.begin(), gpuIdxs.end());
+     gpuIdxs.erase(last,gpuIdxs.end());
++#ifdef NIGHTYGO_SINGLE_WORKER
++    loadedModel = nightygoLoadedModel();
++#else
+     loadedModel = NeuralNet::loadModelFile(modelFileName,expectedSha256);
++#endif
+     const ModelDesc& desc = NeuralNet::getModelDesc(loadedModel);
+     internalModelName = desc.name;
+     modelVersion = desc.modelVersion;
+     inputsVersion = NNModelVersion::getInputsVersion(modelVersion);
+     numInputMetaChannels = desc.numInputMetaChannels;
+     postProcessParams = desc.postProcessParams;
++#ifndef NIGHTYGO_SINGLE_WORKER
+     computeContext = NeuralNet::createComputeContext(
+       gpuIdxs,logger,nnXLen,nnYLen,
+       homeDataDirOverride,
+       usingFP16Mode,loadedModel,cfg
+     );
++#endif
+   }
+   else {
+     internalModelName = "random";
+@@ -165,8 +178,10 @@
+     NeuralNet::freeComputeContext(computeContext);
+   computeContext = NULL;
+ 
++#ifndef NIGHTYGO_SINGLE_WORKER
+   if(loadedModel != NULL)
+     NeuralNet::freeLoadedModel(loadedModel);
++#endif
+   loadedModel = NULL;
+ 
+   delete nnCacheTable;
+@@ -909,6 +924,13 @@
+   buf.symmetry = nnInputParams.symmetry;
+   buf.policyOptimism = nnInputParams.policyOptimism;
+ 
++#ifdef NIGHTYGO_SINGLE_WORKER
++  if(buf.symmetry == NNInputs::SYMMETRY_NOTSPECIFIED)
++    buf.symmetry = getDefaultSymmetry();
++  nightygoForward(buf);
++  m_numRowsProcessed.fetch_add(1, std::memory_order_relaxed);
++  m_numBatchesProcessed.fetch_add(1, std::memory_order_relaxed);
++#else
+   unique_lock<std::mutex> lock(bufferMutex);
+   numOngoingEvals += 1;
+   lock.unlock();
+@@ -920,6 +942,7 @@
+   while(!buf.hasResult)
+     buf.clientWaitingForResult.wait(resultLock);
+   resultLock.unlock();
++#endif
+ 
+   // Perform postprocessing on the result - turn the nn output into probabilities
+   // As a hack though, if the only thing we were missing was the ownermap, just grab the old policy and values
+--- a/scripts/build-eval.sh
++++ b/scripts/build-eval.sh
+@@ -26,6 +26,10 @@
+ OUTNAME=kataeval
+ EXPORTS=_kgeLoad,_kgeEval,_kgeEvalSeq,_kgeEvalBatch,_kgeSearch,_kgeSetGumbel,_kgeSetPolicyOptimism,_kgeError,_kgeBoardSize,_kgeModelVersion,_kgeBackendIsGpu,_kgeSetForceCpu,_kgeSetFp16,_malloc,_free
+ LINKEXTRA=( -sINITIAL_MEMORY=64MB )
++if [ "${NIGHTYGO_SINGLE_WORKER:-0}" = 1 ]; then
++  CFLAGS+=( -DNIGHTYGO_SINGLE_WORKER )
++  MANIFESTS+=( kataeval/sources-search.txt kataeval/nightygo-sources.txt )
++fi
+ if [ "${MT:-0}" = 1 ]; then
+   CFLAGS+=( -pthread -DKGE_THREADS )
+   MANIFESTS+=( kataeval/sources-search.txt )
+@@ -47,7 +51,7 @@
+   if [ "$f" = "kataeval/backend_gpu.cpp" ]; then
+     std=c++20                                        # includes webgpubackend.cpp (webgpu_cpp.h)
+   elif [ "$f" = "kataeval/backend_cpu.cpp" ]; then
+-    extra=( -DUSE_EIGEN_BACKEND -isystem /usr/include/eigen3 )   # includes eigenbackend.cpp
++    extra=( -DUSE_EIGEN_BACKEND -isystem "${EIGEN3_INCLUDE_DIR:-/usr/include/eigen3}" )   # includes eigenbackend.cpp
+   fi
+   o="$OBJ/$(echo "$f" | tr '/.' '__').o"
+   emcc -c "$f" -std=$std "${CFLAGS[@]}" "${extra[@]}" -o "$o"

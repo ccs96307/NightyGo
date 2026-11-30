@@ -1,0 +1,195 @@
+{
+  "engine": "native",
+  "modelSha256": "cfe9842343f43ca2317301c7f53262fbae8f5309bc909576c45d1321a12b7c33",
+  "sgfSha256": "01ec052228535f3e0c45699e50d92e8940f31f69d2957c65f9afd1080bc8076e",
+  "rules": {
+    "friendlyPassOk": true,
+    "hasButton": false,
+    "ko": "POSITIONAL",
+    "scoring": "AREA",
+    "suicide": false,
+    "tax": "NONE",
+    "whiteHandicapBonus": "N"
+  },
+  "komi": 6.5,
+  "currentPlayer": "W",
+  "sourcePerspective": "BLACK",
+  "rawResultSha256": "6564b7ae04be05027a982e4666a34099bda607708971e3d79d0857d5a7fbb680",
+  "childVisits": "shared tree child visits",
+  "requestedRootVisits": 1024,
+  "searchSettings": {
+    "reportAnalysisWinratesAs": "BLACK",
+    "wideRootNoise": 0.04
+  },
+  "rootInfo": {
+    "winrate": 0.17754145099999996,
+    "scoreLead": -2.13284972,
+    "visits": 1024
+  },
+  "moveInfos": [
+    {
+      "order": 0,
+      "move": "S5",
+      "winrate": 0.179173562,
+      "scoreLead": -2.08953366,
+      "visits": 647,
+      "pv": [
+        "S5",
+        "R5",
+        "S3",
+        "S4",
+        "T4",
+        "S6",
+        "R4",
+        "Q4",
+        "F17",
+        "C5",
+        "C14",
+        "E4",
+        "E3",
+        "F4",
+        "G3",
+        "F16"
+      ]
+    },
+    {
+      "order": 1,
+      "move": "N4",
+      "winrate": 0.159532079,
+      "scoreLead": -2.56237906,
+      "visits": 75,
+      "pv": [
+        "N4",
+        "O4",
+        "O3",
+        "M4",
+        "M3",
+        "N5",
+        "N2",
+        "C5",
+        "E4",
+        "E5",
+        "F5",
+        "E6",
+        "C4",
+        "F4",
+        "G5"
+      ]
+    },
+    {
+      "order": 2,
+      "move": "O2",
+      "winrate": 0.17193238099999997,
+      "scoreLead": -2.33688995,
+      "visits": 151,
+      "pv": [
+        "O2",
+        "C5",
+        "E4",
+        "L3",
+        "Q4",
+        "R4",
+        "R5",
+        "S5",
+        "R6",
+        "S6"
+      ]
+    },
+    {
+      "order": 3,
+      "move": "M3",
+      "winrate": 0.14893997000000003,
+      "scoreLead": -2.60168846,
+      "visits": 57,
+      "pv": [
+        "M3",
+        "N4",
+        "S5",
+        "R5",
+        "S3",
+        "O2",
+        "S4",
+        "D4",
+        "C4",
+        "E3",
+        "C3",
+        "E4",
+        "C6",
+        "J3"
+      ]
+    },
+    {
+      "order": 4,
+      "move": "S3",
+      "winrate": 0.15146697099999995,
+      "scoreLead": -2.82646603,
+      "visits": 31,
+      "pv": [
+        "S3",
+        "S4",
+        "S5",
+        "S2",
+        "R4",
+        "T3",
+        "Q4",
+        "R5",
+        "S6",
+        "R7",
+        "S7",
+        "S8",
+        "N4",
+        "O4",
+        "O3",
+        "M4"
+      ]
+    },
+    {
+      "order": 5,
+      "move": "Q4",
+      "winrate": 0.06025222699999999,
+      "scoreLead": -6.25339991,
+      "visits": 8,
+      "pv": [
+        "Q4",
+        "R4",
+        "R5",
+        "S5",
+        "R6",
+        "S6",
+        "R7",
+        "S2"
+      ]
+    },
+    {
+      "order": 6,
+      "move": "Q15",
+      "winrate": 0.17171214300000004,
+      "scoreLead": -2.33537238,
+      "visits": 47,
+      "pv": [
+        "Q15",
+        "S2",
+        "R15",
+        "S15",
+        "S14",
+        "S16",
+        "M3",
+        "M2",
+        "N4"
+      ]
+    },
+    {
+      "order": 7,
+      "move": "M2",
+      "winrate": 0.136293004,
+      "scoreLead": -3.11907776,
+      "visits": 5,
+      "pv": [
+        "M2",
+        "N2",
+        "S5",
+        "S4"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,205 @@
+{
+  "fixture": "candidate-comparison-katrain.sgf",
+  "sgfSha256": "01ec052228535f3e0c45699e50d92e8940f31f69d2957c65f9afd1080bc8076e",
+  "model": "kata1-tf3-b11c768-s12502M-d6619M.bin.gz",
+  "modelSha256": "cfe9842343f43ca2317301c7f53262fbae8f5309bc909576c45d1321a12b7c33",
+  "source": "http://127.0.0.1:8354/",
+  "browser": "158.0.8127.88",
+  "engine": "web",
+  "requestedRootVisits": 1024,
+  "childVisits": "shared tree child visits",
+  "rules": "{\"friendlyPassOk\":true,\"hasButton\":false,\"ko\":\"POSITIONAL\",\"scoring\":\"AREA\",\"suicide\":false,\"tax\":\"NONE\",\"whiteHandicapBonus\":\"N\"}",
+  "komi": 6.5,
+  "currentPlayer": "W",
+  "device": {
+    "backend": "WebGPU",
+    "vendor": "nvidia",
+    "architecture": "blackwell",
+    "device": "",
+    "description": ""
+  },
+  "loaded": {
+    "inferenceBatchLimit": 1,
+    "version": 17,
+    "gpu": true
+  },
+  "workerSha256": "3a023f5fea8c60ed9fe49027f13d74d90ba677ed4abb3cf001c21b3d16165077",
+  "glueSha256": "5803d40a58bb899bcedb005a5d0b4c4dd9bcf90dddc6bfe1795ea49596f7da37",
+  "wasmSha256": "a3b7c10e25834fae12c99bf5468591f5530af222c4f7ea49ff7d2f02bfb48919",
+  "raw": {
+    "whiteWinrate": 0.24644057020091054,
+    "whiteScoreLead": -1.576513648033142
+  },
+  "roundSeconds": 103.253,
+  "rootInfo": {
+    "visits": 1024,
+    "winrate": 0.177550851,
+    "scoreLead": -2.13272568
+  },
+  "moveInfos": [
+    {
+      "order": 0,
+      "move": "S5",
+      "visits": 647,
+      "winrate": 0.179173689,
+      "scoreLead": -2.08953227,
+      "pv": [
+        "S5",
+        "R5",
+        "S3",
+        "S4",
+        "T4",
+        "S6",
+        "R4",
+        "Q4",
+        "F17",
+        "C5",
+        "C14",
+        "E4",
+        "E3",
+        "F4",
+        "G3",
+        "F16"
+      ]
+    },
+    {
+      "order": 1,
+      "move": "N4",
+      "visits": 75,
+      "winrate": 0.159532201,
+      "scoreLead": -2.56237809,
+      "pv": [
+        "N4",
+        "O4",
+        "O3",
+        "M4",
+        "M3",
+        "N5",
+        "N2",
+        "C5",
+        "E4",
+        "E5",
+        "F5",
+        "E6",
+        "C4",
+        "F4",
+        "G5"
+      ]
+    },
+    {
+      "order": 2,
+      "move": "O2",
+      "visits": 152,
+      "winrate": 0.17185281,
+      "scoreLead": -2.33758731,
+      "pv": [
+        "O2",
+        "C5",
+        "E4",
+        "L3",
+        "Q4",
+        "R4",
+        "R5",
+        "S5",
+        "R6",
+        "S6"
+      ]
+    },
+    {
+      "order": 3,
+      "move": "M3",
+      "visits": 57,
+      "winrate": 0.148939449,
+      "scoreLead": -2.60169399,
+      "pv": [
+        "M3",
+        "N4",
+        "S5",
+        "R5",
+        "S3",
+        "O2",
+        "S4",
+        "D4",
+        "C4",
+        "E3",
+        "C3",
+        "E4",
+        "C6",
+        "J3"
+      ]
+    },
+    {
+      "order": 4,
+      "move": "S3",
+      "visits": 30,
+      "winrate": 0.153736383,
+      "scoreLead": -2.7976749,
+      "pv": [
+        "S3",
+        "S4",
+        "S5",
+        "S2",
+        "R4",
+        "T3",
+        "Q4",
+        "R5",
+        "S6",
+        "R7",
+        "S7",
+        "S8",
+        "N4",
+        "O4",
+        "O3",
+        "M4"
+      ]
+    },
+    {
+      "order": 5,
+      "move": "Q4",
+      "visits": 8,
+      "winrate": 0.0602524444,
+      "scoreLead": -6.25339265,
+      "pv": [
+        "Q4",
+        "R4",
+        "R5",
+        "S5",
+        "R6",
+        "S6",
+        "R7",
+        "S2"
+      ]
+    },
+    {
+      "order": 6,
+      "move": "Q15",
+      "visits": 47,
+      "winrate": 0.171712139,
+      "scoreLead": -2.33536701,
+      "pv": [
+        "Q15",
+        "S2",
+        "R15",
+        "S15",
+        "S14",
+        "S16",
+        "M3",
+        "M2",
+        "N4"
+      ]
+    },
+    {
+      "order": 7,
+      "move": "M2",
+      "visits": 5,
+      "winrate": 0.136293298,
+      "scoreLead": -3.11907342,
+      "pv": [
+        "M2",
+        "N2",
+        "S5",
+        "S4"
+      ]
+    }
+  ]
+}

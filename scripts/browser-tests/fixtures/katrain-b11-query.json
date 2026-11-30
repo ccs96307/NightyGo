@@ -1,0 +1,115 @@
+{
+  "rules": {
+    "friendlyPassOk": true,
+    "hasButton": false,
+    "ko": "POSITIONAL",
+    "scoring": "AREA",
+    "suicide": false,
+    "tax": "NONE",
+    "whiteHandicapBonus": "N"
+  },
+  "priority": 0,
+  "analyzeTurns": [
+    21
+  ],
+  "maxVisits": 1024,
+  "komi": 6.5,
+  "boardXSize": 19,
+  "boardYSize": 19,
+  "includeOwnership": true,
+  "includeMovesOwnership": true,
+  "includePolicy": true,
+  "initialStones": [],
+  "initialPlayer": "B",
+  "moves": [
+    [
+      "B",
+      "Q17"
+    ],
+    [
+      "W",
+      "O17"
+    ],
+    [
+      "B",
+      "P17"
+    ],
+    [
+      "W",
+      "O16"
+    ],
+    [
+      "B",
+      "R16"
+    ],
+    [
+      "W",
+      "P16"
+    ],
+    [
+      "B",
+      "D16"
+    ],
+    [
+      "W",
+      "K16"
+    ],
+    [
+      "B",
+      "Q3"
+    ],
+    [
+      "W",
+      "D3"
+    ],
+    [
+      "B",
+      "Q5"
+    ],
+    [
+      "W",
+      "P4"
+    ],
+    [
+      "B",
+      "P5"
+    ],
+    [
+      "W",
+      "P3"
+    ],
+    [
+      "B",
+      "R3"
+    ],
+    [
+      "W",
+      "R2"
+    ],
+    [
+      "B",
+      "O5"
+    ],
+    [
+      "W",
+      "Q2"
+    ],
+    [
+      "B",
+      "R14"
+    ],
+    [
+      "W",
+      "L4"
+    ],
+    [
+      "B",
+      "N3"
+    ]
+  ],
+  "overrideSettings": {
+    "reportAnalysisWinratesAs": "BLACK",
+    "wideRootNoise": 0.04
+  },
+  "id": "QUERY:1"
+}

@@ -2,6 +2,7 @@
 // node scripts/check-web-eval.cjs <model.bin.gz>
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {createHash} = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -14,7 +15,8 @@ async function check() {
     fs.copyFileSync(path.join(assets, 'kataeval.js'), commonJs);
     const m = await require(commonJs)({locateFile: filename => path.join(assets, filename)});
     m.ccall('kgeSetForceCpu', null, ['number'], [1]);
-    m.FS.writeFile('/model.bin.gz', fs.readFileSync(process.argv[2]));
+    const model = fs.readFileSync(process.argv[2]);
+    m.FS.writeFile('/model.bin.gz', model);
     assert.equal(await m.ccall('kgeLoad', 'number', ['string', 'number'], ['/model.bin.gz', 9], {async: true}), 1);
     const policy = m._malloc(82 * 4);
     const value = m._malloc(5 * 4);
@@ -133,10 +135,59 @@ async function check() {
       assert.equal(lastPass.scoreLead, player === 2 ? 30 : -30);
       assert.deepEqual(lastPass.pv, [-1]);
     }
+    // Unrestricted upstream root search. Compare this build with an independent
+    // native KataGo JSON analysis, then promote a real subtree and invalidate it on a rule edit.
+    const played = [[1,21],[2,58],[1,47]]; // B D7, W E3, B C4 on 9x9.
+    select(played, 2, 6.5, 'Chinese');
+    const kata = async visits => m.ccall('kgeKataStep','number',['number'],[visits],{async:true});
+    const snapshot = () => JSON.parse(m.ccall('kgeKataSnapshot','string',[],[]));
+    assert.equal(await kata(1), 1);
+    assert.equal(snapshot().moveInfos.length, 0, 'first root evaluation fabricated searched alternatives');
+    assert.equal(await kata(7), 8);
+    assert.equal(await kata(24), 32);
+    assert.equal(await kata(96), 128);
+    const {rootInfo, moveInfos, ownership} = snapshot();
+    assert.equal(rootInfo.visits, 128);
+    assert.equal(ownership.length, 81);
+    assert.ok(moveInfos.every((m,i) => m.order === i && m.pv[0] === m.move && m.visits > 0));
+    const modelHash = createHash('sha256').update(model).digest('hex');
+    if (modelHash === 'f5d32604e3675c480c7c8f6aa579a1ea857135628a0afccc8fa56330fbacd38d') {
+      // Pinned upstream C++ analysis, Eigen FP32, exact NN dimensions, fixed
+      // symmetry 0, 1 search/analysis thread, forDeterministicTesting=true,
+      // KaTrain's 0.04 wideRootNoise and conservativePass=true. White to move.
+      const reference = [
+        ['D5',85,0.576814690,1.16425290,'D5 D4 E4 E5 E6 F5 D6 F6 E7 F7 B5 B4 C5'],
+        ['D6',11,0.503621075,0.11804742,'D6 E6 D5 C7 F6 E5'],
+        ['E6',10,0.526945221,0.25330036,'E6 D6 E7 E5 F5'],
+        ['F6',9,0.525774340,0.15218591,'F6 G4 E5 D5'],
+        ['F5',7,0.480909649,-0.37109067,'F5 G7 G6'],
+        ['D4',1,0.412067890,-1.18708026,'D4'],
+        ['E5',1,0.407717317,-1.18871689,'E5'],
+        ['G4',1,0.401087716,-1.09675789,'G4'],
+      ];
+      assert.ok(Math.abs(rootInfo.winrate - 0.561432441) < 0.00002);
+      assert.ok(Math.abs(rootInfo.scoreLead - 0.911843877) < 0.0002);
+      reference.forEach(([move,visits,rate,lead,pv], i) => {
+        const actual = moveInfos[i];
+        assert.equal(actual.move, move);
+        assert.equal(actual.visits, visits);
+        assert.deepEqual(actual.pv, pv.split(' '));
+        assert.ok(Math.abs(actual.winrate - rate) < 0.00002, move + ' winrate');
+        assert.ok(Math.abs(actual.scoreLead - lead) < 0.0002, move + ' score lead');
+      });
+    }
+    const best = moveInfos[0];
+    const loc = best.move === 'pass' ? -1 : (9-Number(best.move.slice(1)))*9 + 'ABCDEFGHJ'.indexOf(best.move[0]);
+    const continuation = [...played,[2,loc]];
+    select(continuation, 1, 6.5, 'Chinese');
+    assert.equal(await kata(0), best.visits);
+    assert.equal(await kata(2), best.visits+2);
+    select(continuation, 1, 6.5, 'Japanese');
+    assert.equal(await kata(0), 0);
     [counts, rates, leads, pv, pvLength].forEach(ptr => m._free(ptr));
     [locations, operations, board].forEach(ptr => m._free(ptr));
     [guard, owner, value, policy].forEach(ptr => m._free(ptr));
-    console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup, superko, retained visits, complete PV and subtree promotion');
+    console.log('PASS real model: black and white perspective, ownership range, buffer lifetime, SGF setup, superko, retained visits, upstream KataGo analysis, complete PV and subtree promotion');
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }

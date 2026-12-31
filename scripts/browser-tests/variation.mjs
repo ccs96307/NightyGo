@@ -93,6 +93,12 @@ try {
   assert.equal(await page.textContent('#move-count'), '0');
   await slider.press('End');
   assert.equal(await page.textContent('#move-count'), '1');
+  const trace = await page.getAttribute('#review-trace', 'points');
+  await page.click('#review-game');
+  await page.waitForFunction(() => document.querySelector('#review-findings summary')
+    .textContent.includes('2 cached') && document.querySelector('#cancel-review').hidden);
+  assert.equal(await page.getAttribute('#review-trace', 'points'), trace,
+    'A cached review must reproduce both the starting position and the played move');
   assert.deepEqual(errors, []);
   console.log('PASS candidate touch preview, replay, SGF isolation, analysis after playing and review navigation');
 } finally {

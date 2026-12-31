@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from hashlib import sha256
 from itertools import pairwise
+import json
 
+from nightygo import __version__
 from nightygo.model import BLACK, ReplayPosition
+from nightygo.review_cache import ReviewCache
 from nightygo.sgf import SgfNode
 from nightygo.sgf_session import SgfGameSession
 
@@ -28,8 +32,11 @@ class ReviewPoint:
     swing: float
 
 
+_POSITION_PROPERTIES = ("B", "W", "AB", "AW", "AE", "PL")
+
+
 def _needs_sample(node: SgfNode) -> bool:
-    return any(node.values(key) for key in ("B", "W", "AB", "AW", "AE", "PL"))
+    return any(node.values(key) for key in _POSITION_PROPERTIES)
 
 
 class GameReview:
@@ -44,8 +51,16 @@ class GameReview:
         self._frames = self._iter_frames(session)
         self.frame: ReviewFrame | None = None
         self.completed = 0
+        self.reused = 0
+        self._cache: ReviewCache | None = None
+        self._prefix = sha256()
         self.points: list[ReviewPoint] = []
         self._previous: float | None = None
+
+    def use_cache(self, cache: ReviewCache, engine_key: tuple, profile: str) -> None:
+        """Bind the loaded engine and search settings before the first position."""
+        self._cache = cache
+        self._prefix = sha256(json.dumps([__version__, engine_key, profile, self._settings]).encode())
 
     def _root_settings(self) -> tuple:
         return tuple(tuple(self.line[0].values(key)) for key in ("KM", "RU", "HA", "SZ"))
@@ -68,10 +83,30 @@ class GameReview:
             yield ReviewFrame(node, move, game.replay_position(), game.to_play, played or move == 0)
 
     def advance(self) -> ReviewFrame | None:
-        self.frame = next(self._frames, None)
-        return self.frame
+        """Restore completed positions, including setup baselines, up to the next miss."""
+        for frame in self._frames:
+            self.frame = frame
+            if self._cache is None:
+                return frame
+            # Include the entire path (ko, passes and PL), not just the board.
+            # Annotations and sibling variations do not affect the digest.
+            props = [frame.node.values(key) for key in _POSITION_PROPERTIES]
+            self._prefix.update(json.dumps([frame.to_play, props]).encode())
+            rate = self._cache.get(self._prefix.hexdigest())
+            if rate is None:
+                return frame
+            self._record(rate)
+            self.reused += 1
+        self.frame = None
+        return None
 
     def record(self, winrate: float) -> None:
+        """Checkpoint only a valid, completed search, never a partial report."""
+        self._record(winrate)
+        if self._cache is not None:
+            self._cache.put(self._prefix.hexdigest(), winrate)
+
+    def _record(self, winrate: float) -> None:
         """Store KataGo's side-to-play win rate from White's perspective."""
         frame = self.frame
         if frame is None or not 0 <= winrate <= 1:

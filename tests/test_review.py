@@ -15,6 +15,7 @@ from nightygo.ai_profile import AiProfile
 from nightygo.engine import AnalysisRoot, GtpEngine
 from nightygo.model import BLACK, WHITE
 from nightygo.review import GameReview
+from nightygo.review_cache import ReviewCache
 from nightygo.sgf import parse_sgf
 from nightygo.sgf_session import SgfGameSession
 from nightygo.ui.analysis_graph import AnalysisGraph
@@ -66,6 +67,61 @@ class ReviewLineTests(unittest.TestCase):
             frame = review.advance()
             review.record(white if frame.to_play == WHITE else 1 - white)
         self.assertEqual([p.move for p in review.highlights], [9, 8, 7, 6, 5, 11, 4, 12])
+
+
+class ReviewCacheTests(unittest.TestCase):
+    def run_line(self, cache, sgf, *, model="model-a", profile="32", rates=None):
+        review = GameReview(session(sgf))
+        review.use_cache(cache, (model,), profile)
+        while review.advance():
+            review.record(next(rates) if rates else 0.6)
+        return review
+
+    def test_persistent_checkpoints_preserve_pass_setup_and_zero_rate(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cache.json"
+            sgf = "(;SZ[9]HA[2]AB[aa][bb];PL[B];B[];AE[aa]PL[W];W[dd])"
+            cache = ReviewCache(path)
+            cold = self.run_line(cache, sgf, rates=iter([0.2, 0, 0.78, 0.31, 0.68]))
+            cache.flush()
+            self.assertNotIn("model-a", path.read_text())
+            annotated = sgf.replace(";B[]", ";C[change];B[]TR[ee]")
+            warm = self.run_line(ReviewCache(path), annotated)
+            self.assertEqual(warm.reused, cold.total)
+            self.assertEqual([(p.white_winrate, p.swing) for p in cold.points],
+                             [(p.white_winrate, p.swing) for p in warm.points])
+            self.assertEqual(warm.points[-1].node.values("W"), ["dd"])
+            for changed in (sgf.replace("AE[aa]", "AE[bb]"), sgf.replace("PL[W]", "PL[B]")):
+                self.assertEqual(self.run_line(cache, changed).reused, 3)
+
+    def test_only_common_prefix_reused_on_branch_and_settings_invalidate_all(self):
+        cache = ReviewCache()
+        sgf = "(;SZ[9]RU[Japanese]KM[6.5];B[aa];W[bb];B[cc])"
+        cold = self.run_line(cache, sgf)
+        self.assertEqual(cold.reused, 0)
+        self.assertEqual(self.run_line(cache, sgf.replace("B[cc]", "B[dd]")).reused, 3)
+        self.assertEqual(self.run_line(cache, sgf.replace("W[bb]", "W[]")).reused, 2)
+        self.assertEqual(self.run_line(cache, sgf).reused, 4)
+        self.assertEqual(self.run_line(cache, sgf, model="model-b").reused, 0)
+        self.assertEqual(self.run_line(cache, sgf, profile="128").reused, 0)
+        for source, target in (("9", "13"), ("6.5", "7.5"), ("Japanese", "Chinese"),
+                               ("SZ[9]", "SZ[9]HA[2]")):
+            self.assertEqual(self.run_line(cache, sgf.replace(source, target)).reused, 0)
+
+    def test_bounded_and_corrupt_cache_does_not_affect_review(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cache.json"
+            path.write_text("not JSON")
+            cache = ReviewCache(path, limit=2)
+            sgf = "(;SZ[9];B[aa];W[bb])"
+            self.assertEqual(self.run_line(cache, sgf).reused, 0)
+            cache.flush()
+            self.assertLessEqual(len(ReviewCache(path)._rates), 2)
+            self.assertEqual(self.run_line(ReviewCache(path), sgf).reused, 2)
+            broken = ReviewCache(path / "unwritable")
+            self.run_line(broken, sgf)
+            broken.flush()
+            self.assertEqual(self.run_line(broken, sgf).reused, 3)
 
 
 class ReviewUiTests(unittest.TestCase):
@@ -159,6 +215,51 @@ class ReviewUiTests(unittest.TestCase):
         window._controller.new_game(9)
         self.assertIsNone(window._review)
         self.assertTrue(window._review_slider.isHidden())
+
+    def test_cancel_then_resume_skips_only_committed_samples(self):
+        window = self.window
+        window._loaded_engine_key = (("engine", "model-a", 1234, 5678), "gtp")
+        window._start_game_review()
+        self.start_sample(10)
+        self.finish_sample(0.7)
+        self.start_sample(11)
+        self.finish_sample(0.32)
+        self.start_sample(12)
+        window._stop_game_review()
+        self.finish_sample(0.99)  # late reply must never enter the checkpoint
+        window._review_cache = None  # simulate a fresh process
+        window._start_game_review()
+        self.assertEqual(window._review.reused, 2)
+        self.assertEqual(window._review.frame.move, 2)
+        self.assertEqual(window._review_slider.maximum(), 1)
+        self.start_sample(13)
+        self.finish_sample(0.20)
+        self.start_sample(14)
+        self.finish_sample(0.82)
+        self.assertEqual(window._review.points[2].white_winrate, 0.8)
+        window._start_game_review()
+        self.assertFalse(window._reviewing)
+        self.assertEqual(window._review.reused, 4)
+        self.assertEqual(self.engine.sync_position.call_count, 5)
+        self.assertEqual(self.engine.request_search.call_count, 5)
+        window._loaded_engine_key = (("engine", "model-b", 1234, 5678), "gtp")
+        window._start_game_review()
+        self.assertEqual(window._review.frame.move, 0)
+        window._stop_game_review()
+
+    def test_new_search_budget_hides_old_graph_and_skips_no_positions(self):
+        window = self.window
+        window._start_game_review()
+        self.start_sample(10)
+        self.finish_sample(0.8)
+        window._stop_game_review()
+        self.assertFalse(window._review_slider.isHidden())
+        AiProfile(128, 5000).save(window._settings)
+        window._refresh_profile_summary()
+        self.assertTrue(window._review_slider.isHidden())
+        window._start_game_review()
+        self.assertEqual(window._review.frame.move, 0)
+        window._stop_game_review()
 
     def test_cancel_ignores_stale_sync_callback_and_analysis_resumes(self):
         window = self.window

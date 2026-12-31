@@ -31,6 +31,11 @@ weights or machine-specific paths. Startup can preload the last model without
 starting analysis. **AI move** and each review position use bounded searches;
 live analysis keeps deepening and follows play until stopped.
 
+Run **Review full game** again to resume after cancellation or switching
+variations. The desktop and web clients each keep up to 2,048 completed
+positions locally. Changing the model, search profile, rules, handicap,
+komi or board size starts a fresh review. Comments do not invalidate it.
+
 Click a suggested point to preview its continuation without modifying the SGF.
 The AI panel reports the moving side's win rate, lead, visits and point loss.
 **File → Save to library** stores a copy; **Send mail** opens a draft and does

@@ -3,7 +3,8 @@ import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
 import {createModelHandoff, createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
-import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath, reviewFrames} from "./sgf-position.js";
+import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath} from "./sgf-position.js";
+import {ReviewBatchError, ReviewCache, reviewScope} from "./review-cache.js";
 import {makeRecovery, readRecovery} from './recovery.js';
 import {canPromotePath, editVariation, layoutGameTree, makeRoot, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
 import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js";
@@ -317,7 +318,7 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
           evaluationFailureKey = null;
           refreshAiLanguage();
         }
-        const name = data.result?.rulesFallback;
+        const name = data.result?.rulesFallback || data.result?.[0]?.rulesFallback;
         if (name && root === requestedRoot && (notifiedRulesRoot !== root || notifiedRulesName !== name)) {
           notifiedRulesRoot = root;
           notifiedRulesName = name;
@@ -390,7 +391,12 @@ async function refreshModels(preferredId = activeModelId) {
   return models;
 }
 function storedAiConfig(){try{const value=localStorage.getItem('ng.ai-profile');return value?validateAiConfig(JSON.parse(value)):null}catch{return null}}
-function refreshAiSetup(){const config=storedAiConfig();const modelReady=modelAvailable||Boolean(activeModelId);$('#ai-model-status').textContent=modelReady?tr('setupReady'):tr('setupMissing');$('#ai-profile-status').textContent=config?tr('setupReady'):tr('setupMissing');$('#ai-model-status').className=modelReady?'is-ready':'is-missing';$('#ai-profile-status').className=config?'is-ready':'is-missing';$('#ai-setup-message').textContent=engineReady&&config?tr(modelBackendGpu?'gpuReadyComplete':'modelLoadedCpu',{version:modelVersion}):gpuState==='available'&&!config?tr('gpuReadySetupPrompt'):gpuState==='available'&&!modelReady?tr('gpuReadyModelPrompt'):gpuState==='available'?tr('gpuReadyComplete'):tr('gpuBeforeSetup');$('#ai-config-status').textContent=config?tr('profileReady'):tr('profileMissing');$('#export-ai-config').disabled=!config}
+function refreshAiSetup(){
+  if (reviewSession && reviewSession.scope !== currentReviewScope()) {
+    reviewSession = null;
+    renderReviewResults();
+  }
+  const config=storedAiConfig();const modelReady=modelAvailable||Boolean(activeModelId);$('#ai-model-status').textContent=modelReady?tr('setupReady'):tr('setupMissing');$('#ai-profile-status').textContent=config?tr('setupReady'):tr('setupMissing');$('#ai-model-status').className=modelReady?'is-ready':'is-missing';$('#ai-profile-status').className=config?'is-ready':'is-missing';$('#ai-setup-message').textContent=engineReady&&config?tr(modelBackendGpu?'gpuReadyComplete':'modelLoadedCpu',{version:modelVersion}):gpuState==='available'&&!config?tr('gpuReadySetupPrompt'):gpuState==='available'&&!modelReady?tr('gpuReadyModelPrompt'):gpuState==='available'?tr('gpuReadyComplete'):tr('gpuBeforeSetup');$('#ai-config-status').textContent=config?tr('profileReady'):tr('profileMissing');$('#export-ai-config').disabled=!config}
 function fillAiProfileFields(config) {
   $('#search-visits').value = String(config.searchVisits);
   $('#search-time').value = String(config.maxSearchTimeMs);
@@ -703,68 +709,106 @@ async function runAnalysisSession() {
 function toggleAnalysis(){if(exclusiveAiAction||!engineReady)return;if(analysisActive){stopAnalysis();return}if(analysisTask)return;analysisActive=true;refreshAnalysisButton();const task=runAnalysisSession();analysisTask=task;task.finally(()=>{if(analysisTask===task)analysisTask=null})}
 async function withExclusiveAiAction(action) {
   if (exclusiveAiAction || !engineReady) return;
+  // Stopping a live search is asynchronous. Bind the user's click now, not
+  // when the worker eventually acknowledges the stop on a different board.
+  const worker = engineWorker, game = root, node = current, position = board;
+  const player = toPlay, komi = gameKomi();
+  const sameEngine = () => engineReady && engineWorker === worker;
+  const samePosition = () => sameEngine() && root === game && current === node
+    && board === position && toPlay === player && gameKomi() === komi;
   exclusiveAiAction = true;
   const resume = analysisActive;
   refreshAnalysisButton();
   try {
     if (analysisActive) stopAnalysis();
     await analysisTask;
-    await action();
+    if (samePosition()) await action({samePosition, sameEngine});
   } catch (error) {
-    reportAiFailure(error);
+    if (sameEngine()) reportAiFailure(error);
   } finally {
     exclusiveAiAction = false;
     hideAiProgress();
     refreshAnalysisButton();
-    if (resume && engineReady) toggleAnalysis();
+    if (resume && sameEngine()) toggleAnalysis();
   }
 }
 
 function playAiMove() {
-  return withExclusiveAiAction(async () => {
-    const target = current, originalBoard = board, player = toPlay, komi = gameKomi();
+  return withExclusiveAiAction(async ({samePosition}) => {
     const config = storedAiConfig();
     if (!config) throw Error(tr('needProfile'));
     setAiProgress('searchRunning');
     const result = await engineRequest('search', {
-      moves: movesForPath(), toPlay: player, komi,
+      moves: movesForPath(), toPlay, komi:gameKomi(),
       visits: config.searchVisits, maxSearchTimeMs: config.maxSearchTimeMs,
     });
-    if (target !== current || originalBoard !== board || player !== toPlay || komi !== gameKomi()) return;
+    if (!samePosition()) return;
     if (result.best < 0) appendMove(0, 0, true);
     else appendMove(result.best % boardSize(), Math.floor(result.best / boardSize()));
     toast(tr('aiSearchSummary', {visits: result.visits, winrate: Math.round(result.winrate * 100)}));
   });
 }
 
+let reviewCache;
+addEventListener('pagehide', () => reviewCache?.flush());
+
+function currentReviewScope(profile = storedAiConfig()) {
+  return reviewScope(root, activeModelId, modelVersion, modelBackendGpu, profile);
+}
+
 function reviewGame() {
   const line = path.slice();
   while (line.at(-1).children.length) line.push(line.at(-1).children[0]);
-  const komi = gameKomi();
-  return withExclusiveAiAction(async () => {
-    if (root !== line[0] || komi !== gameKomi()) return;
+  const komi = gameKomi(), profile = storedAiConfig(), scope = currentReviewScope(profile);
+  return withExclusiveAiAction(async ({sameEngine}) => {
+    // The selected continuation can be removed while its parent stays selected.
+    if (scope !== currentReviewScope() || line.some((node, i) => i && !line[i-1].children.includes(node))) return;
     const total = line.filter(({props}) => props.B || props.W).length;
-    const session = {line, komi, total, points:[], state:'running', selected:0};
+    reviewCache ??= new ReviewCache();
+    const session = {line, komi, total, points:[], state:'running', selected:0, scope, reused:0};
     reviewSession = session;
-    const stillCurrent = () => reviewSession === session && session.state === 'running'
-      && root === line[0] && komi === gameKomi();
+    // Once started, review follows the selected line even while the user
+    // navigates. Replacing its game, engine or rule context retires it.
+    const stillCurrent = () => sameEngine() && reviewSession === session && session.state === 'running'
+      && root === line[0] && scope === currentReviewScope(profile);
     renderReviewResults();
     $('#review-findings').open = true;
     let previousWin = null;
+    let batching = true;
+    const evaluate = async (frames, current) => {
+      setAiProgress('reviewProgress', {current, total});
+      renderReviewResults();
+      if (batching) {
+        try {
+          return await engineRequest('reviewBatch', {frames, komi});
+        } catch (error) {
+          // A page upgraded while offline may still have the old worker.
+          if (error.message !== 'Unknown worker request: reviewBatch') throw error;
+          batching = false;
+        }
+      }
+      const results = [];
+      for (const frame of frames) {
+        if (!stillCurrent()) break;
+        results.push(await engineRequest('analyze', {...frame, komi}));
+      }
+      return results;
+    };
     try {
-      for (const frame of reviewFrames(line)) {
+      for await (const frame of reviewCache.samples(line, scope, evaluate, stillCurrent)) {
         if (!stillCurrent()) return;
-        setAiProgress('reviewProgress', {current:frame.move, total});
-        const {whiteWinrate:wr} = await engineRequest('analyze', {moves:frame.moves, toPlay:frame.toPlay, komi});
-        if (!stillCurrent()) return;
+        const {wr, cached} = frame;
+        if (cached) session.reused++;
         if (frame.visible) {
           if (session.points.at(-1)?.move === frame.move) session.points.pop();
           session.points.push({index:frame.index, move:frame.move, wr, swing:previousWin === null ? 0 : Math.abs(previousWin-wr)});
-          if (session.points.length === 1 || session.points.length % 8 === 0) renderReviewResults();
         }
         previousWin = wr;
       }
-      session.state = 'complete';
+      if (stillCurrent()) session.state = 'complete';
+    } catch (error) {
+      if (error instanceof ReviewBatchError) throw engineFailure('non-finite evaluation: ' + error.message);
+      throw error;
     } finally {
       if (session.state === 'running') session.state = 'interrupted';
       renderReviewResults();
@@ -774,6 +818,7 @@ function reviewGame() {
 function cancelReview() {
   if (reviewSession?.state !== 'running') return;
   reviewSession.state = 'interrupted';
+  reviewCache?.flush();
   hideAiProgress();
   renderReviewResults();
 }
@@ -844,6 +889,10 @@ for (const [locale, labels] of Object.entries({
   const [cancelReview, reviewingLine, reviewedLine, reviewInterrupted, whiteWinCurve, reviewPoint, noSharpSwing] = labels;
   Object.assign(I18N[locale], {cancelReview, reviewingLine, reviewedLine, reviewInterrupted, whiteWinCurve, reviewPoint, noSharpSwing});
 }
+for (const [locale, cached] of Object.entries({
+  en:'{count} cached', 'zh-Hant':'沿用 {count} 個快取局面', 'zh-Hans':'复用 {count} 个缓存局面',
+  ja:'{count} 局面を再利用', ko:'캐시된 {count}개 국면 사용',
+})) I18N[locale].reviewCached = cached;
 function renderReviewCursor() {
   const s = reviewSession;
   if (!s?.points.length) return;
@@ -876,6 +925,7 @@ function renderReviewResults() {
   if (section.hidden) return;
   const {points,total,state} = s;
   section.querySelector('summary').textContent = tr(state==='running'?'reviewingLine':state==='complete'?'reviewedLine':'reviewInterrupted', {moves:points.at(-1)?.move ?? 0,total});
+  if (s.reused) section.querySelector('summary').textContent += ' · ' + tr('reviewCached', {count:s.reused});
   $('#review-graph-wrap').hidden = !points.length;
   const list = section.querySelector('ol');
   list.replaceChildren();
@@ -1873,6 +1923,8 @@ function applyGameInfo(event) {
       delete root.props.PL;
     }
     rebuild();
+    reviewSession = null;
+    renderReviewResults();
   }
   for (const [key, id] of Object.entries(infoFields)) {
     const value = document.getElementById(id).value.trim();

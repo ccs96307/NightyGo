@@ -1,6 +1,8 @@
 """Translations for the desktop review timeline."""
 
 ROWS = (
+    ("{count} cached", "{count} cached", "沿用 {count} 個快取局面", "复用 {count} 个缓存局面",
+     "{count} 局面を再利用", "캐시된 {count}개 국면 사용"),
     ("Move {number} · White win rate {rate:.1f}%", "Move {number} · White win rate {rate:.1f}%",
      "第 {number} 手 · 白方勝率 {rate:.1f}%", "第 {number} 手 · 白方胜率 {rate:.1f}%",
      "{number} 手目 · 白の勝率 {rate:.1f}%", "{number}수 · 백 승률 {rate:.1f}%"),

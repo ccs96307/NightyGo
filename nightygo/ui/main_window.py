@@ -27,6 +27,7 @@ from nightygo.model_center import (
 from nightygo.preview import stone_pixmap
 from nightygo.scoring import RuleEstimator, board_markers
 from nightygo.review import GameReview
+from nightygo.review_cache import ReviewCache
 from nightygo.sgf import SgfError, read_sgf
 from nightygo.share import draft_url
 from nightygo.ui.analysis_graph import AnalysisGraph
@@ -214,6 +215,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_restart_pending = False
         self._analysis_position = None
         self._review: GameReview | None = None
+        self._review_cache: ReviewCache | None = None
         self._review_stones_command: int | None = None
         self._review_winrate: float | None = None
         self._review_resume_analysis = False
@@ -1068,6 +1070,12 @@ class MainWindow(QtWidgets.QMainWindow):
         profile = AiProfile.from_settings(self._settings)
         model = Path(str(self._settings.value("engine_model", "")))
         program = Path(str(self._settings.value("engine_program", "")))
+        if (self._review and not self._reviewing and not self._review_requested
+                and (self._review_profile != profile or self._review_model != model)):
+            self._review = None
+            self._render_review()
+            if not self._analysis_requested:
+                self._analysis_status.clear()
         if model.is_file() and program.is_file():
             text = self._t("KataGo · {visits} visits · {seconds} s", visits=profile.search_visits,
                            seconds=profile.max_search_time_ms // 1000)
@@ -1551,6 +1559,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._board.set_ownership((), 0)
         self._review = GameReview(self._controller.session)
         self._review_profile = AiProfile.from_settings(self._settings)
+        self._review_model = Path(str(self._settings.value("engine_model", "")))
         self._review_resume_analysis = self._analysis_requested
         self._analysis_requested = self._analysis_restart_pending = False
         self._review_requested = True
@@ -1571,10 +1580,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._review_requested = False
         self._reviewing = True
+        # Capture the identity of the running engine, not a pending selection.
+        engine_key = getattr(self, "_loaded_engine_key", None)
+        if self._review_cache is None:
+            path = self._recovery_path.with_name("review-cache-v1.json") if engine_key else None
+            self._review_cache = ReviewCache(path)
+        if not engine_key:
+            engine_key = tuple(str(self._settings.value(key, "")) for key in (
+                "engine_program", "engine_model", "engine_config", "engine_arguments"))
+        self._review.use_cache(self._review_cache, engine_key, self._review_profile.to_json())
         self._review_next_position()
 
     def _review_next_position(self) -> None:
         try:
+            reused = self._review.reused
             frame = self._review.advance()
         except SgfError as error:
             self._stop_game_review()
@@ -1583,6 +1602,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if frame is None:
             self._finish_game_review()
             return
+        if self._review.reused != reused:
+            self._render_review()
         self._review_winrate = None
         self._review_stones_command = self._sync_engine_position(frame.replay)
         if self._review_stones_command is None:
@@ -1649,6 +1670,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._engine.stop_analysis()
 
     def _finish_game_review(self, *, resume: bool = True) -> None:
+        if self._review_cache is not None:
+            self._review_cache.flush()
         self._review_requested = self._reviewing = False
         self._review_stones_command = None
         self._review_search_command = None
@@ -1667,14 +1690,15 @@ class MainWindow(QtWidgets.QMainWindow):
         review = self._review
         if review is None:
             return self._t("Review stopped")
+        cached = " · " + self._t("{count} cached", count=review.reused) if review.reused else ""
         if self._reviewing and not self._review_cancelling and review.frame:
             return self._t("Reviewing move {number} ({current}/{total})…", number=review.frame.move,
-                           current=review.completed + 1, total=review.total)
+                           current=review.completed + 1, total=review.total) + cached
         if review.completed == review.total:
             return self._t("Review complete · {positions} positions · {swings} major swings",
-                           positions=review.completed, swings=len(review.highlights))
+                           positions=review.completed, swings=len(review.highlights)) + cached
         return self._t("Review stopped · {completed}/{total} positions",
-                       completed=review.completed, total=review.total)
+                       completed=review.completed, total=review.total) + cached
 
     def _render_review(self) -> None:
         points = self._review.points if self._review else []
@@ -1765,6 +1789,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 event.ignore()
                 return
             self._discard_on_close = True
+        if self._review_cache is not None:
+            self._review_cache.flush()
         if self._engine.is_running:
             event.ignore()
             if not self._engine_shutdown_waiting:

@@ -24,7 +24,9 @@ from nightygo.model_center import (
 )
 from nightygo.preview import stone_pixmap
 from nightygo.scoring import RuleEstimator, board_markers
+from nightygo.sgf import read_sgf
 from nightygo.sgf_session import SgfGameSession
+from nightygo.share import draft_url
 from nightygo.ui.analysis_graph import AnalysisGraph
 from nightygo.ui.board_widget import BoardWidget
 from nightygo.ui.candidate_hint import CandidateHint
@@ -269,7 +271,15 @@ class MainWindow(QtWidgets.QMainWindow):
         library_layout = QtWidgets.QVBoxLayout()
         library_layout.addWidget(self._library_search)
         library_layout.addWidget(self._library_stack, 1)
-        library_layout.addWidget(tag_button)
+        library_buttons = QtWidgets.QHBoxLayout()
+        archive = QtWidgets.QPushButton("Save to library")
+        archive.clicked.connect(self._archive_game)
+        forget = QtWidgets.QPushButton("Remove from list")
+        forget.clicked.connect(self._forget_game)
+        library_buttons.addWidget(tag_button)
+        library_buttons.addWidget(forget)
+        library_layout.addLayout(library_buttons)
+        library_layout.addWidget(archive)
         library_widget = QtWidgets.QWidget(self)
         library_widget.setLayout(library_layout)
         self._library_dock = QtWidgets.QDockWidget("Game Library", self)
@@ -596,6 +606,51 @@ class MainWindow(QtWidgets.QMainWindow):
         save_as_action = menu.addAction("Save SGF As…")
         save_as_action.setShortcut(QtGui.QKeySequence.StandardKey.SaveAs)
         save_as_action.triggered.connect(self._save_sgf_as)
+        menu.addAction("Save to library").triggered.connect(self._archive_game)
+        menu.addAction("Send mail…").triggered.connect(self._draft_mail)
+
+    def _draft_mail(self) -> None:
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(self._t("Send mail…"))
+        layout = QtWidgets.QVBoxLayout(dialog)
+        note = QtWidgets.QLabel(self._t(
+            "Your email address stays on this device until you clear it. Review the SGF in your mail app before sending."
+        ))
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        address = QtWidgets.QLineEdit(str(self._settings.value("mail/address", "")))
+        address.setPlaceholderText(self._t("Email address"))
+        address.setAccessibleName(self._t("Email address"))
+        layout.addWidget(address)
+        warning = QtWidgets.QLabel()
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        buttons = QtWidgets.QDialogButtonBox()
+        forget = buttons.addButton(self._t("Forget address"), QtWidgets.QDialogButtonBox.ButtonRole.ResetRole)
+        forget.clicked.connect(address.clear)
+        forget.clicked.connect(lambda: self._settings.remove("mail/address"))
+        buttons.addButton(self._t("Cancel"), QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
+        submit = buttons.addButton(self._t("Open draft"), QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        submit.setDefault(True)
+        layout.addWidget(buttons)
+
+        def compose() -> None:
+            try:
+                url = draft_url(address.text(), self._controller.collection, self._t("NightyGo game record"))
+            except ValueError as error:
+                warning.setText(self._t(str(error)))
+                return
+            self._settings.setValue("mail/address", address.text().strip())
+            if QtGui.QDesktopServices.openUrl(url):
+                dialog.accept()
+            else:
+                warning.setText(self._t("No email app opened. Export the SGF instead."))
+
+        buttons.accepted.connect(compose)
+        buttons.rejected.connect(dialog.reject)
+        dialog.resize(510, 240)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _play_at(self, x: int, y: int) -> None:
         if self._controller.play_at(x, y):
@@ -663,7 +718,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._tree_dock.raise_()
 
     def _save_sgf(self) -> None:
-        if not self._controller.current_path:
+        if (not self._controller.current_path
+                or Path(self._controller.current_path).parent == self._library.archive_folder):
             self._save_sgf_as()
             return
         self._write_to(self._controller.current_path)
@@ -672,7 +728,8 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
             self._t("Save SGF"),
-            self._controller.current_path or "game.sgf",
+            "game.sgf" if Path(self._controller.current_path).parent == self._library.archive_folder
+            else self._controller.current_path or "game.sgf",
             self._t("SGF files (*.sgf)"),
         )
         if not path:
@@ -696,6 +753,7 @@ class MainWindow(QtWidgets.QMainWindow):
         box.setText(self._t("This game has unsaved changes."))
         box.setInformativeText(self._t("Save the changes before continuing?"))
         save = box.addButton(self._t("Save"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        archive = box.addButton(self._t("Save to library"), QtWidgets.QMessageBox.ButtonRole.ActionRole)
         discard = box.addButton(self._t("Discard"), QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
         box.addButton(self._t("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(save)
@@ -703,6 +761,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if box.clickedButton() is save:
             self._save_sgf()
             return not self._controller.isDirty
+        if box.clickedButton() is archive:
+            return self._archive_game()
         return box.clickedButton() is discard
 
     def _offer_recovery(self) -> None:
@@ -743,12 +803,36 @@ class MainWindow(QtWidgets.QMainWindow):
         except OSError:
             logger.warning("Could not remove recovery snapshot %s", self._recovery_path)
 
+    def _archive_game(self) -> bool:
+        try:
+            self._library.archive(self._controller.collection)
+        except OSError as error:
+            self._show_error(self._t("Save to library"), error)
+            return False
+        self._refresh_library()
+        self.statusBar().showMessage(self._t("Copy saved to the game library"), 4000)
+        return True
+
+    def _forget_game(self) -> None:
+        item = self._library_list.currentItem()
+        if item is not None:
+            self._library.forget(item.data(QtCore.Qt.ItemDataRole.UserRole))
+            self._refresh_library()
+
     def _refresh_library(self, *_args) -> None:
         if not hasattr(self, "_library_list"):
             return
         self._library_list.clear()
         for path in self._library.search(self._library_search.text()):
             name = Path(path).name
+            if Path(path).parent == self._library.archive_folder:
+                try:
+                    root = read_sgf(path).games[0]
+                    black = (root.values("PB") or [self._t("Black")])[0]
+                    white = (root.values("PW") or [self._t("White")])[0]
+                    name = f"{black} – {white} · {Path(path).stem[:7]}"
+                except (ValueError, OSError):
+                    pass
             tags = self._library.tags(path)
             item = QtWidgets.QListWidgetItem(name + ("  ·  " + ", ".join(tags) if tags else ""))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, path)
@@ -761,9 +845,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._library_stack.setCurrentWidget(self._library_list if has_results else self._library_empty)
 
     def _open_library_item(self, item: QtWidgets.QListWidgetItem) -> None:
+        path = str(item.data(QtCore.Qt.ItemDataRole.UserRole))
         if not self._confirm_discard_changes():
             return
-        path = str(item.data(QtCore.Qt.ItemDataRole.UserRole))
         if self._controller.load_sgf(path):
             self._library.touch(path)
             self._refresh_library()

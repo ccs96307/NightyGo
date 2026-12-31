@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 from PySide6 import QtCore
 
-from nightygo.sgf import read_sgf
+from nightygo.sgf import SgfCollection, read_sgf, serialize_sgf, write_sgf
 
 
 class GameLibrary:
@@ -29,6 +30,29 @@ class GameLibrary:
         normalized = str(Path(path).expanduser().resolve())
         paths = [normalized, *(item for item in self.recent_paths if item != normalized)]
         self._settings.setValue("library/recent", paths[:100])
+
+    @property
+    def archive_folder(self) -> Path:
+        return Path(QtCore.QStandardPaths.writableLocation(
+            QtCore.QStandardPaths.StandardLocation.AppDataLocation
+        )) / "library"
+
+    def archive(self, collection: SgfCollection) -> Path:
+        """Preserve the complete document without changing its original file."""
+        digest = hashlib.sha256(serialize_sgf(collection).encode()).hexdigest()
+        folder = self.archive_folder
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{digest}.sgf"
+        if not path.exists():
+            write_sgf(collection, path)
+        self.touch(path)
+        return path
+
+    def forget(self, path: str | Path) -> None:
+        """Remove the index entry and its tags, never the user's SGF."""
+        key = str(Path(path).expanduser().resolve())
+        self._settings.setValue("library/recent", [p for p in self.recent_paths if p != key])
+        self.set_tags(key, [])
 
     def tags(self, path: str | Path) -> list[str]:
         mapping = self._read_tags()

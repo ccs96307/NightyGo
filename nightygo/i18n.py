@@ -17,6 +17,18 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("Save to library", "Save to library", "存入棋譜庫", "存入棋谱库", "棋譜庫に保存", "기보함에 저장"),
+    ("Remove from list", "Remove from list", "從清單移除", "从列表移除", "一覧から除外", "목록에서 제거"),
+    ("Copy saved to the game library", "Copy saved to the game library", "已將副本存入棋譜庫", "已将副本存入棋谱库", "棋譜庫にコピーを保存しました", "기보함에 사본을 저장했습니다"),
+    ("Send mail…", "Send mail…", "寄送郵件…", "发送邮件…", "メールを作成…", "메일 보내기…"),
+    ("Your email address stays on this device until you clear it. Review the SGF in your mail app before sending.", "Your email address stays on this device until you clear it. Review the SGF in your mail app before sending.", "地址會保留在此裝置，直到你清除為止。請在郵件程式中確認棋譜後再寄出。", "地址将保留在此设备上，直到你清除为止。请在邮件应用中确认棋谱后再发送。", "アドレスは削除するまでこの端末に保存されます。送信前にメールアプリで棋譜をご確認ください。", "삭제할 때까지 이 장치에 주소가 저장됩니다. 보내기 전에 메일 앱에서 기보를 확인하세요."),
+    ("Email address", "Email address", "電子郵件地址", "电子邮件地址", "メールアドレス", "이메일 주소"),
+    ("Forget address", "Forget address", "清除地址", "清除地址", "アドレスを削除", "주소 지우기"),
+    ("Open draft", "Open draft", "開啟草稿", "打开草稿", "下書きを開く", "초안 열기"),
+    ("NightyGo game record", "NightyGo game record", "NightyGo 棋譜", "NightyGo 棋谱", "NightyGo 棋譜", "NightyGo 기보"),
+    ("No email app opened. Export the SGF instead.", "No email app opened. Export the SGF instead.", "無法開啟郵件程式，請改用匯出 SGF。", "无法打开邮件应用，请改用导出 SGF。", "メールアプリを開けません。SGF を書き出してください。", "메일 앱을 열 수 없습니다. SGF를 내보내세요."),
+    ("Enter one email address.", "Enter one email address.", "請填寫一個郵件地址。", "请填写一个邮件地址。", "メールアドレスを一つ入力してください。", "이메일 주소를 하나 입력하세요."),
+    ("This game is too large for email. Export the SGF and attach it instead.", "This game is too large for email. Export the SGF and attach it instead.", "棋譜過大，請匯出 SGF 再加入附件。", "棋谱过大，请导出 SGF 后作为附件。", "棋譜が大きすぎます。SGF を書き出して添付してください。", "기보가 너무 큽니다. SGF를 내보내고 첨부하세요."),
     ("Handicap", "Handicap", "讓子", "让子", "置き石", "접바둑"),
     ("Set handicap before play. Custom setups are preserved.", "Set handicap before play. Custom setups are preserved.", "開局前可設定讓子。自訂擺棋將會保留。", "开局前可设置让子。保留自定义摆棋。", "対局前に設定します。独自の配石は保持されます。", "시작 전에 설정하세요. 사용자 배치는 유지됩니다."),
     ("Check komi, handicap and the rules of all variations.", "Check komi, handicap and the rules of all variations.", "請檢查貼目、讓子和所有分支是否符合規則。", "请检查贴目、让子和所有分支是否符合规则。", "コミ、置き石、すべての分岐のルールを確認してください。", "덤, 접바둑, 모든 분기 규칙을 확인하세요."),

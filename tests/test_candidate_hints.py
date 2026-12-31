@@ -18,6 +18,16 @@ class CandidateHintTests(unittest.TestCase):
         self.assertEqual(self.hint(3, root=None).fill, "#667381")
         self.assertEqual(self.hint(None).fill, "#667381")
 
+    def test_compact_and_precise_rates_and_threshold_rounding(self):
+        from nightygo.ui.candidate_hint import loss_label
+        hint = self.hint(-1, winrate=.638, order=4)
+        self.assertEqual(hint.label_for_step(24), "5")
+        self.assertEqual(hint.label_for_step(32), "63.8")
+        self.assertEqual(hint.label_for_step(44), "63.8%")
+        self.assertEqual(loss_label(0, -.49), "<0.5")
+        self.assertEqual(loss_label(0, -.5), "0.5")
+        self.assertEqual(loss_label(0, .1), "0.0")
+
     def test_best_and_recorded_moves_remain_visible_with_few_visits(self):
         hint = self.hint(-1, visits=24)
         self.assertTrue(hint.uncertain)

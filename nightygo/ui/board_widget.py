@@ -59,7 +59,7 @@ class BoardWidget(QtWidgets.QWidget):
         self._interaction_timer.setInterval(16)
         self._interaction_timer.timeout.connect(self._advance_interactions)
         self._last_interaction_tick = 0.0
-        self.setMinimumSize(440, 440)
+        self.setMinimumSize(340, 340)
         self.setMouseTracking(True)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents)
         self._touch_point = None
@@ -669,19 +669,28 @@ class BoardWidget(QtWidgets.QWidget):
             radius = step * (0.32 if hint.uncertain else 0.46)
             bounds = QtCore.QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
             fill = QtGui.QColor(hint.fill)
-            fill.setAlphaF(0.6 if hint.uncertain else 0.8)
+            fill.setAlphaF(0.62 if hint.uncertain else 1.0)
             painter.setBrush(fill)
-            outline = QtGui.QColor("#0ac8fa" if hint.best else hint.ink)
-            outline.setAlphaF(1.0 if hint.best else 0.42)
-            painter.setPen(QtGui.QPen(outline, max(1.0, step * (0.08 if hint.best else 0.035))))
+            border = max(.8, step * .027)
+            painter.setPen(QtGui.QPen(QtGui.QColor(26, 31, 37, 140), border))
             painter.drawEllipse(bounds)
-            if hint.label:
+            if hint.best:
+                painter.setPen(QtGui.QPen(QtGui.QColor("#0ac8fa"), max(1.6, step * .065)))
+                painter.drawEllipse(bounds.adjusted(border, border, -border, -border))
+            label = hint.label_for_step(step)
+            if label:
                 font = painter.font()
                 font.setBold(True)
-                font.setPixelSize(max(7, round(step * (0.29 if len(hint.label) > 3 else 0.35))))
+                font.setPixelSize(max(7, round(min(16, step*.53) if step < 27 else min(20, step*.35))))
+                painter.save()
                 painter.setFont(font)
                 painter.setPen(QtGui.QColor(hint.ink))
-                painter.drawText(bounds, QtCore.Qt.AlignmentFlag.AlignCenter, hint.label)
+                text_width = max(1, painter.fontMetrics().horizontalAdvance(label))
+                painter.translate(center)
+                painter.scale(min(1, radius*1.78/text_width), 1)
+                rect = QtCore.QRectF(-step*2, -radius, step*4, 2*radius)
+                painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, label)
+                painter.restore()
 
     @staticmethod
     def _draw_sphere_lighting(painter: QtGui.QPainter, target: QtCore.QRectF) -> None:

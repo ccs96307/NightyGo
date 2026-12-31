@@ -18,6 +18,8 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("{visits} visits · {loss} pts lost", "{visits} visits · {loss} pts lost", "搜尋 {visits} 次 · 損失 {loss} 目", "搜索 {visits} 次 · 损失 {loss} 目", "探索 {visits} 回 · 損失 {loss} 目", "탐색 {visits}회 · 손실 {loss}집"),
+    ("{side} to play · {rate:.1f}% · {lead} pts · {visits} visits", "{side} to play · {rate:.1f}% · {lead} pts · {visits} visits", "{side}勝率 {rate:.1f}% · {lead} 目 · 搜尋 {visits} 次", "{side}胜率 {rate:.1f}% · {lead} 目 · 搜索 {visits} 次", "{side}の勝率 {rate:.1f}% · {lead} 目 · 探索 {visits} 回", "{side} 승률 {rate:.1f}% · {lead}집 · 탐색 {visits}회"),
     ("AI move", "AI move", "AI 落子", "AI 落子", "AI の着手", "AI 착수"),
     ("Load the last model at startup", "Load the last model at startup", "啟動時載入上次的模型", "启动时加载上次的模型", "起動時に前回のモデルを読み込む", "시작 시 이전 모델 불러오기"),
     ("KataGo · {visits} visits · {seconds} s", "KataGo · {visits} visits · {seconds} s", "KataGo · 搜尋 {visits} 次 · {seconds} 秒", "KataGo · 搜索 {visits} 次 · {seconds} 秒", "KataGo · 探索 {visits} 回 · {seconds} 秒", "KataGo · 탐색 {visits}회 · {seconds}초"),

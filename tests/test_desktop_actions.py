@@ -107,6 +107,39 @@ class DesktopActions(TestCase):
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
 
+    def test_top_eight_metrics_white_perspective_preview_and_language_changes(self):
+        w = self.window
+        w._controller.pass_turn()
+        w._start_analysis_button.click()
+        moves = tuple(AnalysisMove(
+            f"{x}4", 42+i, .634, 1.2-i, (f"{x}4", "C6"), i
+        ) for i, x in enumerate("ABCDEFGHJ"))
+        w._analysis_updated(tuple(reversed(moves)))
+        w._root_info_updated(AnalysisRoot(500, .712, 1.6))
+        self.assertIn("71.2%", w._analysis_summary.text())
+        self.assertIn("+1.6", w._analysis_summary.text())
+        self.assertEqual(w._candidate_list.count(), 8)
+        self.assertEqual(w._callout.text(), "A4 · 63.4%")
+        self.assertIn("0.4", w._candidate_list.item(0).text())
+        self.assertEqual(w._board._analysis_points[0].fill, "#1e9600")
+        self.assertEqual(w._board._analysis_points[1].fill, "#abe62e")
+        w._controller.set_current_comment("still here")
+        self.assertEqual(w._candidate_list.count(), 8)
+        w._preview_candidate("B4")
+        w._step_preview(1)
+        self.assertEqual(w._pv.step, 2)
+        w._analysis_updated(moves[2:])
+        self.assertEqual(w._callout.text(), "B4 · 63.4%")
+        w._set_language("zh_TW")
+        self.assertIn("白方勝率", w._analysis_summary.text())
+        self.assertIn("損失", w._candidate_list.item(0).text())
+        self.assertEqual(w._controller.moveCount, 1)
+        w._play_selected_candidate()
+        self.assertEqual(w.game.board[15][1], WHITE)
+        self.assertEqual(w._controller.moveCount, 2)
+        self.assertIsNone(w._pv)
+        self.assertTrue(w._callout.isHidden())
+
     def test_ownership_same_absolute_color_on_either_turn(self):
         w = self.window
         w._analysis_requested = True

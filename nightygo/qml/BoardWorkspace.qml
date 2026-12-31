@@ -199,18 +199,30 @@ Rectangle {
                 const radius = step * (candidate.uncertain ? .32 : .46)
                 ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2)
                 ctx.fillStyle = candidate.fill
-                ctx.globalAlpha = candidate.uncertain ? .6 : .8
+                ctx.globalAlpha = candidate.uncertain ? .62 : 1
                 ctx.fill()
-                ctx.strokeStyle = candidate.best ? "#0ac8fa" : candidate.ink
-                ctx.globalAlpha = candidate.best ? 1 : .42
-                ctx.lineWidth = Math.max(1, step * (candidate.best ? .08 : .035))
-                ctx.stroke()
                 ctx.globalAlpha = 1
+                ctx.strokeStyle = "rgba(26,31,37,.55)"
+                ctx.lineWidth = Math.max(.8, step * .027)
+                ctx.stroke()
+                if (candidate.best) {
+                    ctx.beginPath(); ctx.arc(cx, cy, radius - ctx.lineWidth, 0, Math.PI * 2)
+                    ctx.lineWidth = Math.max(1.6, step * .065)
+                    ctx.strokeStyle = "#0ac8fa"
+                    ctx.stroke()
+                }
+                if (!candidate.rate) continue
+                const compact = step < 27 && candidate.rank
+                const label = compact ? String(candidate.rank) : candidate.rate + (step >= 40 ? "%" : "")
                 ctx.fillStyle = candidate.ink
-                ctx.font = "bold " + Math.max(7, Math.round(step * (candidate.label.length > 3 ? .29 : .35))) + "px sans-serif"
+                ctx.font = "bold " + Math.max(7, Math.round(compact ? Math.min(16,step*.53) : Math.min(20,step*.35))) + "px sans-serif"
                 ctx.textAlign = "center"
                 ctx.textBaseline = "middle"
-                ctx.fillText(candidate.label, cx, cy)
+                ctx.save()
+                ctx.translate(cx, cy)
+                ctx.scale(Math.min(1, radius*1.78/Math.max(1,ctx.measureText(label).width)),1)
+                ctx.fillText(label, 0, 0)
+                ctx.restore()
             }
             for (const marker of root.ruleMarkers) {
                 const cx = margin + (marker[0] % root.boardSize) * step

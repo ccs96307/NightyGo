@@ -182,9 +182,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._review_resume_analysis = False
         self._reviewing = False
         self._review_requested = False
-        self._review_timer = QtCore.QTimer(self)
-        self._review_timer.setSingleShot(True)
-        self._review_timer.timeout.connect(self._stop_review_sample)
+        self._review_search_command: int | None = None
+        self._review_cancelling = False
         self._show_ownership = QtWidgets.QCheckBox("Ownership overlay")
         self._show_ownership.toggled.connect(lambda shown: self._board.set_ownership(
             self._latest_ownership if shown and not self._pv else (), self.game.size if shown else 0
@@ -193,6 +192,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_graph = AnalysisGraph(self)
         self._analysis_graph.move_selected.connect(self._jump_to_review_move)
         self._review_rate = QtWidgets.QLabel(self)
+        self._review_rate.setWordWrap(True)
         self._review_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal, self)
         self._review_slider.valueChanged.connect(self._jump_to_review_move)
         self._review_button = QtWidgets.QPushButton("Review full game")
@@ -201,6 +201,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._review_stop_button.clicked.connect(self._stop_game_review)
         self._review_stop_button.setEnabled(False)
         self._review_findings = QtWidgets.QListWidget(self)
+        self._review_findings.setWordWrap(True)
         self._review_findings.itemClicked.connect(self._jump_to_review_move)
         self._start_analysis_button = QtWidgets.QPushButton("Analyze position")
         self._start_analysis_button.clicked.connect(self._start_analysis_button_clicked)
@@ -1041,10 +1042,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _engine_status_changed(self, status: str) -> None:
         if (self._reviewing or self._review_requested) and status in (GtpEngine.ERROR, GtpEngine.STOPPED):
-            self._stop_game_review(resume=False)
+            self._finish_game_review(resume=False)
         if self._reviewing:
-            if status == GtpEngine.READY and self._review_stones_command is None:
-                self._complete_review_sample()
             return
         if status == GtpEngine.ERROR:
             self._analysis_status.setText(self._t("Engine error; see status message"))
@@ -1082,7 +1081,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_requested = self._analysis_restart_pending = False
         self._review_stones_command = None
         if self._reviewing:
-            self._stop_game_review(resume=False)
+            self._finish_game_review(resume=False)
         self._analysis_status.setText(message)
 
     def _request_current_position_analysis(self) -> None:
@@ -1308,33 +1307,35 @@ class MainWindow(QtWidgets.QMainWindow):
     def _engine_response_received(self, command_id: int, command: str, _body: str) -> None:
         if self._reviewing and command_id == self._review_stones_command:
             # responseReceived precedes positionFailed: let the engine commit
-            # the setup before starting a stream, and ignore stale completions.
+            # the setup before starting a search, and ignore stale completions.
             QtCore.QTimer.singleShot(0, self, lambda: self._begin_review_sample(command_id))
+        elif self._reviewing and command_id == self._review_search_command:
+            self._review_search_command = None
+            if self._review_cancelling:
+                self._finish_game_review()
+            else:
+                self._complete_review_sample()
 
     def _begin_review_sample(self, command_id: int) -> None:
         if not self._reviewing or command_id != self._review_stones_command:
             return
         self._review_stones_command = None
         player = "B" if self._review.frame.to_play == BLACK else "W"
-        self._review_timer.start(self._review_profile.max_search_time_ms)
-        if self._engine.start_analysis(player, interval_ms=100) is None:
+        self._review_search_command = self._engine.request_search(
+            player, max_visits=self._review_profile.search_visits,
+            max_time=self._review_profile.max_search_time_ms / 1000, include_analysis=True,
+        )
+        if self._review_search_command is None:
             self._stop_game_review(resume=False)
 
     def _review_root_info(self, root: AnalysisRoot) -> None:
-        if not self._review_timer.isActive() or root.winrate is None or not 0 <= root.winrate <= 1:
+        if self._review_search_command is None or self._review_cancelling:
             return
-        self._review_winrate = root.winrate
-        if root.visits >= self._review_profile.search_visits:
-            self._stop_review_sample()
-
-    def _stop_review_sample(self) -> None:
-        self._review_timer.stop()
-        if self._reviewing and self._engine.status == GtpEngine.ANALYZING:
-            self._engine.stop_analysis()
+        # Only commit the last valid root report on the matching GTP reply.
+        if root.winrate is not None and 0 <= root.winrate <= 1:
+            self._review_winrate = root.winrate
 
     def _complete_review_sample(self) -> None:
-        # READY is emitted only after both kata-analyze and stop replies.
-        self._review_timer.stop()
         if self._review_winrate is None:
             number = self._review.frame.move
             self._stop_game_review()
@@ -1347,6 +1348,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _stop_game_review(self, *, resume: bool = True) -> None:
         if not (self._review_requested or self._reviewing):
             return
+        if self._review_search_command is not None:
+            # A bounded kata-search_analyze is not a stoppable kata-analyze
+            # stream. Discard the pending sample and prevent another AI action
+            # from consuming its reports until its own reply has drained.
+            self._review_cancelling = True
+            self._review_resume_analysis &= resume
+            self._review_stop_button.setEnabled(False)
+            self._render_review()
+            self._analysis_status.setText(self._review_status())
+            return
         self._finish_game_review(resume=resume)
         if self._engine.status == GtpEngine.ANALYZING and not self._analysis_requested:
             self._engine.stop_analysis()
@@ -1354,7 +1365,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _finish_game_review(self, *, resume: bool = True) -> None:
         self._review_requested = self._reviewing = False
         self._review_stones_command = None
-        self._review_timer.stop()
+        self._review_search_command = None
+        self._review_cancelling = False
         self._set_review_controls(False)
         self._render_review()
         self._analysis_status.setText(self._review_status())
@@ -1367,7 +1379,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _review_status(self) -> str:
         review = self._review
-        if self._reviewing and review.frame:
+        if review is None:
+            return self._t("Review stopped")
+        if self._reviewing and not self._review_cancelling and review.frame:
             return self._t("Reviewing move {number} ({current}/{total})…", number=review.frame.move,
                            current=review.completed + 1, total=review.total)
         if review.completed == review.total:
@@ -1391,11 +1405,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 ))
                 item.setData(QtCore.Qt.ItemDataRole.UserRole, point.move)
                 self._review_findings.addItem(item)
-            if not self._reviewing and not self._review_findings.count():
+            if (not self._reviewing or self._review_cancelling) and not self._review_findings.count():
                 item = QtWidgets.QListWidgetItem(self._t("No swing above 12 percentage points"))
                 item.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
                 self._review_findings.addItem(item)
         else:
+            with QtCore.QSignalBlocker(self._review_slider):
+                self._review_slider.setRange(0, 0)
             self._analysis_graph.set_current_move(None)
         self._review_findings.setVisible(bool(self._review_findings.count()))
 

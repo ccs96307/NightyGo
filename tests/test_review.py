@@ -98,29 +98,29 @@ class ReviewUiTests(unittest.TestCase):
         engine.sync_position = Mock(side_effect=iter(range(10, 30)))
         engine.start_analysis = Mock(side_effect=lambda *a, **kw: engine._set_status(GtpEngine.ANALYZING) or 99)
         engine.stop_analysis = Mock()
+        engine.request_search = Mock(side_effect=iter(range(90, 110)))
         engine._set_status(GtpEngine.READY)
 
     def start_sample(self, command_id):
         self.engine.responseReceived.emit(command_id, "play", "")
         self.app.processEvents()
-        self.assertTrue(self.window._review_timer.isActive())
-        self.assertEqual(self.window._review_timer.interval(), 5000)
+        self.assertEqual(self.window._review_search_command, 90 + command_id - 10)
+        self.assertEqual(self.engine.request_search.call_args.kwargs,
+                         dict(max_visits=32, max_time=5.0, include_analysis=True))
 
-    def finish_sample(self, winrate):
-        self.engine.rootInfoUpdated.emit(AnalysisRoot(32, winrate))
-        self.assertFalse(self.window._review_timer.isActive())
-        self.engine.responseReceived.emit(99, "kata-analyze B", "")
-        self.app.processEvents()
+    def finish_sample(self, winrate, visits=32):
+        self.engine.rootInfoUpdated.emit(AnalysisRoot(visits, winrate))
+        self.engine.responseReceived.emit(500, "unrelated", "")
         self.assertIsNotNone(self.window._review.frame)
-        self.engine._set_status(GtpEngine.READY)
+        self.engine.responseReceived.emit(self.window._review_search_command, "kata-search_analyze B", "play A1")
 
-    def test_profile_budget_both_replies_and_navigation(self):
+    def test_profile_budget_matching_reply_and_navigation(self):
         window = self.window
         window._start_game_review()
         for i, wr in enumerate((0.7, 0.32, 0.20, 0.82)):
             self.start_sample(10 + i)
             self.engine.rootInfoUpdated.emit(AnalysisRoot(31, 0.5))
-            self.assertTrue(window._review_timer.isActive())
+            self.assertEqual(window._review.completed, i)
             self.finish_sample(wr)
             self.assertEqual(window._review.completed, i + 1)
         self.assertFalse(window._reviewing)
@@ -137,19 +137,21 @@ class ReviewUiTests(unittest.TestCase):
         self.assertIs(window._controller.current_node, self.alt.children[0])
         self.assertEqual(window._review_slider.value(), 3)
 
-    def test_timeout_then_cancel_keeps_only_completed_positions(self):
+    def test_time_limited_search_then_cancel_keeps_only_completed_positions(self):
         window = self.window
         window._start_game_review()
         self.start_sample(10)
-        self.engine.rootInfoUpdated.emit(AnalysisRoot(8, 0.73))
-        window._review_timer.timeout.emit()
-        self.engine._set_status(GtpEngine.READY)
+        self.finish_sample(0.73, visits=8)
         self.start_sample(11)
         self.finish_sample(0.93)
         self.start_sample(12)
         self.engine.rootInfoUpdated.emit(AnalysisRoot(7, 0.3))
         window._review_stop_button.click()
-        self.engine._set_status(GtpEngine.READY)
+        self.assertFalse(window._review_button.isEnabled())
+        window._start_game_review()
+        self.assertEqual(self.engine.sync_position.call_count, 3)
+        self.finish_sample(0.8)
+        self.assertTrue(window._review_button.isEnabled())
         self.assertEqual(window._review.completed, 2)
         self.assertEqual(window._review_slider.maximum(), 1)
         window._review_slider.setValue(1)
@@ -169,17 +171,37 @@ class ReviewUiTests(unittest.TestCase):
         window._stop_game_review()
         self.app.processEvents()
         self.assertTrue(window._analysis_requested)
-        self.assertFalse(window._review_timer.isActive())
+        self.engine.request_search.assert_not_called()
         self.assertEqual(self.engine.start_analysis.call_count, 1)
 
     def test_empty_sample_does_not_fabricate_results(self):
         self.window._start_game_review()
         self.start_sample(10)
-        self.window._review_timer.timeout.emit()
-        self.engine._set_status(GtpEngine.READY)
+        self.engine.responseReceived.emit(90, "kata-search_analyze B", "play pass")
         self.assertFalse(self.window._reviewing)
         self.assertFalse(self.window._review.points)
         self.assertTrue(self.window._review_button.isEnabled())
+
+    def test_native_search_failure_releases_pending_review(self):
+        window = self.window
+        window._start_game_review()
+        self.start_sample(10)
+        window._stop_game_review()
+        self.engine.positionFailed.emit("test rejection")
+        self.assertFalse(window._reviewing)
+        self.assertIsNone(window._review_search_command)
+        self.assertTrue(window._review_button.isEnabled())
+
+    def test_switch_game_during_pending_sample_discards_old_result(self):
+        window = self.window
+        window._start_game_review()
+        self.start_sample(10)
+        window._controller.new_game(9)
+        self.engine.rootInfoUpdated.emit(AnalysisRoot(32, 0.99))
+        self.engine.responseReceived.emit(90, "kata-search_analyze B", "play pass")
+        self.assertIsNone(window._review)
+        self.assertFalse(window._reviewing)
+        self.assertTrue(window._review_slider.isHidden())
 
     def test_single_point_graph_never_requests_an_unreviewed_move(self):
         graph = AnalysisGraph()

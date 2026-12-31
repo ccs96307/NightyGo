@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -195,10 +196,25 @@ class ModelRecord:
     uploaded_at: str = ""
     rating: str = ""
     tier: str = "balanced"
+    local_path: Path | None = None
 
     @property
     def filename(self) -> str:
         return self.name + ".bin.gz"
+
+    def path(self, folder: Path) -> Path:
+        return self.local_path or folder / self.filename
+
+
+def _is_model_file(path: Path) -> bool:
+    """Match the web import's suffix and gzip header check; KataGo validates the net."""
+    if not path.name.lower().endswith(".bin.gz") or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as file:
+            return file.read(3) == b"\x1f\x8b\x08"
+    except OSError:
+        return False
 
 
 class _NetworkTableParser(HTMLParser):
@@ -357,6 +373,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._download_bytes_written = 0
         self._selected: ModelRecord | None = None
         self._catalog: list[ModelRecord] = []
+        self._local_models: dict[Path, ModelRecord] = {}
+        self._imported_models = settings.value("model-center/imported-models", [], type=list)
         self._catalog_cache = "model-center/catalog-html"
         default_download_dir = Path(QtCore.QStandardPaths.writableLocation(
             QtCore.QStandardPaths.StandardLocation.AppDataLocation
@@ -391,6 +409,11 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._search = QtWidgets.QLineEdit(self)
         self._search.setPlaceholderText(self._t("Search model name / architecture"))
         self._search.textChanged.connect(self._populate_catalog)
+        self._import_model_button = QtWidgets.QPushButton(self._t("Add local model…"), self)
+        self._import_model_button.clicked.connect(self._import_model)
+        model_tools = QtWidgets.QHBoxLayout()
+        model_tools.addWidget(self._search, 1)
+        model_tools.addWidget(self._import_model_button)
         self._models = QtWidgets.QTreeWidget(self)
         self._models.setHeaderLabels(tuple(self._t(label) for label in ("Model", "Elo rating", "Upload date", "Memory advice")))
         model_header = self._models.header()
@@ -493,7 +516,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         layout.addWidget(self._engine_label)
         layout.addWidget(self._build_profile_editor())
         layout.addWidget(self._engine_button)
-        layout.addWidget(self._search)
+        layout.addLayout(model_tools)
         layout.addWidget(self._models, 1)
         layout.addWidget(self._details)
         layout.addLayout(folder_row)
@@ -633,6 +656,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._profile_message("AI profile applied and exported.")
 
     def _refresh_hardware(self) -> None:
+        self._scan_local_models()
         self._profile = HardwareProfile.detect()
         ram = self._t(
             "RAM {available:.1f} / {total:.1f} GiB available / total",
@@ -720,6 +744,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
                 )
                 for entry in entries
                 if isinstance(entry, dict)
+                and re.fullmatch(r"kata1-[A-Za-z0-9._-]+", str(entry.get("name", "")))
                 and str(entry.get("download_url", "")).startswith(f"https://{MODEL_HOST}/")
             ]
         except (TypeError, ValueError, KeyError, json.JSONDecodeError):
@@ -727,21 +752,62 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._catalog = []
         self._populate_catalog()
 
-    def _populate_catalog(self, *_args) -> None:
+    def _scan_local_models(self) -> None:
+        """Find local files even if the official catalogue is offline or stale."""
+        paths = [Path(str(path)) for path in self._imported_models]
+        paths.append(Path(str(self._settings.value("engine_model", ""))))
+        try:
+            paths.extend(sorted(self._download_dir.glob("*.bin.gz")))
+        except OSError as error:
+            logger.warning("Cannot list the local model directory: %s", error)
+        self._local_models.clear()
+        for path in paths:
+            if path not in self._local_models and _is_model_file(path):
+                name = path.name[:-len(".bin.gz")]
+                self._local_models[path] = ModelRecord(
+                    name=name, download_url="", tier=classify_model(name), local_path=path,
+                )
+
+    def _import_model(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, self._t("Add local model…"), str(self._download_dir), "KataGo (*.bin.gz)"
+        )
+        if not path:
+            return
+        if not _is_model_file(Path(path)):
+            self._status.setText(self._t("Choose a gzip-compressed .bin.gz model."))
+            return
+        if path not in self._imported_models:
+            self._imported_models.append(path)
+            self._settings.setValue("model-center/imported-models", self._imported_models)
+            self._settings.sync()
+        self._scan_local_models()
+        with QtCore.QSignalBlocker(self._search):
+            self._search.clear()
+        self._populate_catalog(prefer=Path(path))
+        self._status.setText(self._t("Local model added by path. Keep the file in place."))
+
+    def _populate_catalog(self, *_args, prefer: Path | None = None) -> None:
         if not hasattr(self, "_models"):
             return
         query = self._search.text().casefold().strip()
         recommended = recommend_tier(self._profile)
         suggested_order = _TIER_ORDER[recommended]
-        previous_name = self._selected.name if self._selected else ""
+        active = Path(str(self._settings.value("engine_model", "")))
+        previous = prefer or (self._selected.path(self._download_dir) if self._selected else active)
+        models = self._local_models.copy()
+        # Retain the upstream metadata and re-download action for installed official networks.
+        models.update((model.path(self._download_dir), model) for model in self._catalog)
         self._models.clear()
-        for model in self._catalog:
+        first_local = None
+        for filepath, model in models.items():
             if query and query not in model.name.casefold():
                 continue
-            filepath = self._download_dir / model.filename
             label = self._t(_TIER_NAME[model.tier])
-            if filepath.is_file():
-                fit = self._t("Downloaded") + (" · " + self._t("In use") if str(filepath) == str(self._settings.value("engine_model", "")) else "")
+            if filepath in self._local_models:
+                fit = self._t("Local model" if model.local_path else "Downloaded")
+                if filepath == active:
+                    fit += " · " + self._t("In use")
             elif _TIER_ORDER[model.tier] <= suggested_order:
                 fit = self._t("Recommended") if model.tier == recommended else self._t("Available · {tier}", tier=label)
             else:
@@ -749,23 +815,37 @@ class ModelCenterDialog(QtWidgets.QDialog):
             item = QtWidgets.QTreeWidgetItem((model.name, model.rating, model.uploaded_at, fit))
             item.setData(0, MODEL_ROLE, model)
             self._models.addTopLevelItem(item)
-            if model.name == previous_name:
+            if filepath in self._local_models:
+                item.setToolTip(0, str(filepath))
+                if first_local is None:
+                    first_local = item
+            if filepath == previous:
                 self._models.setCurrentItem(item)
         self._models.resizeColumnToContents(0)
         if self._models.currentItem() is None and self._models.topLevelItemCount():
-            preferred = next(
+            preferred = first_local or next(
                 (self._models.topLevelItem(i) for i in range(self._models.topLevelItemCount())
                  if self._models.topLevelItem(i).data(0, MODEL_ROLE).tier == recommended),
                 self._models.topLevelItem(0),
             )
             self._models.setCurrentItem(preferred)
+        if not self._models.topLevelItemCount():
+            self._selection_changed(None, None)
+            if query or self._catalog or self._local_models:
+                self._details.setText(self._t("No matching models."))
 
     def _selection_changed(self, current, _previous) -> None:
         model = current.data(0, MODEL_ROLE) if current else None
         self._selected = model if isinstance(model, ModelRecord) else None
+        self._engine_button.setEnabled(self._selected is not None)
+        self._download_button.setEnabled(self._selected is not None)
+        self._download_only_button.setEnabled(bool(self._selected and self._selected.download_url))
+        self._step_labels[0].setProperty("complete", self._selected is not None)
+        self._step_labels[0].style().unpolish(self._step_labels[0])
+        self._step_labels[0].style().polish(self._step_labels[0])
         if self._selected is None:
             return
-        model_path = self._download_dir / self._selected.filename
+        model_path = self._selected.path(self._download_dir)
         current_path = str(self._settings.value("engine_model", ""))
         classification = self._t(_TIER_NAME[self._selected.tier])
         tier_ok = _TIER_ORDER[self._selected.tier] <= _TIER_ORDER[recommend_tier(self._profile)]
@@ -774,19 +854,15 @@ class ModelCenterDialog(QtWidgets.QDialog):
         if self._profile.gpu_name:
             gpu_state = "; " + self._t("VRAM sufficient" if self._profile.gpu_available_gib >= _tier_min_vram(self._selected.tier) else "VRAM may be insufficient")
         recommendation = self._t("Meets current recommendation" if tier_ok else "Above current recommendation; reduce search cache if needed")
-        installed = f"<br>{self._t('Downloaded file: {path}', path=model_path)}" if model_path.is_file() else ""
+        installed = f"<br>{self._t('Downloaded file: {path}', path=escape(str(model_path)))}" if model_path in self._local_models else ""
         active = f"<br><b>{self._t('Current KataGo model')}</b>" if str(model_path) == current_path else ""
         self._details.setText(
-            f"<b>{self._selected.name}</b> · {classification} · {recommendation}<br>"
-            f"{cpu_state}{gpu_state}<br>{self._t('Elo rating')}：{self._selected.rating or '—'} · {self._t('Upload date')}：{self._selected.uploaded_at}"
+            f"<b>{escape(self._selected.name)}</b> · {classification} · {recommendation}<br>"
+            f"{cpu_state}{gpu_state}<br>{self._t('Elo rating')}：{escape(self._selected.rating) or '—'} · {self._t('Upload date')}：{escape(self._selected.uploaded_at) or '—'}"
             f"{installed}{active}"
         )
-        self._download_button.setText(self._t("Downloaded · set as current model" if model_path.is_file() else "Download and set as current model"))
-        self._download_only_button.setText(self._t("Download again" if model_path.is_file() else "Download only"))
-        self._engine_button.setEnabled(True)
-        self._step_labels[0].setProperty("complete", True)
-        self._step_labels[0].style().unpolish(self._step_labels[0])
-        self._step_labels[0].style().polish(self._step_labels[0])
+        self._download_button.setText(self._t("Downloaded · set as current model" if installed else "Download and set as current model"))
+        self._download_only_button.setText(self._t("Download again" if installed else "Download only"))
 
     def _choose_download_folder(self) -> None:
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, self._t("Choose folder…"), str(self._download_dir))
@@ -794,6 +870,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._download_dir = Path(folder)
             self._settings.setValue("model-center/download-dir", folder)
             self._folder_label.setText(folder)
+            self._scan_local_models()
             self._populate_catalog()
             if self._models.currentItem():
                 self._selection_changed(self._models.currentItem(), None)
@@ -802,9 +879,9 @@ class ModelCenterDialog(QtWidgets.QDialog):
         if self._selected is None:
             self._status.setText(self._t("Choose a model first."))
             return
-        existing = self._download_dir / self._selected.filename
+        existing = self._selected.path(self._download_dir)
         engine_ready = Path(str(self._settings.value("engine_program", ""))).is_file()
-        if existing.is_file():
+        if _is_model_file(existing):
             if engine_ready:
                 self._use_model(existing)
             else:
@@ -822,13 +899,13 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._status.setText(self._t("Choose a model first."))
             return
         existing = Path(str(self._settings.value("engine_program", "")))
-        model_path = self._download_dir / self._selected.filename
+        model_path = self._selected.path(self._download_dir)
         self._engine_setup_pending = True
         self._settings.setValue("engine_arguments", self._engine_arguments.text().strip() or "gtp")
         if existing.is_file():
             self._engine_button.setEnabled(False)
             self._status.setText(self._t("Engine found; preparing the selected model…"))
-            if model_path.is_file():
+            if _is_model_file(model_path):
                 self._finish_ai_setup(existing, model_path)
             else:
                 self._begin_download(use_when_done=True)
@@ -851,8 +928,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._settings.sync()
         self._refresh_engine_status()
         if self._selected is not None:
-            model_path = self._download_dir / self._selected.filename
-            if model_path.is_file():
+            model_path = self._selected.path(self._download_dir)
+            if _is_model_file(model_path):
                 self._finish_ai_setup(executable, model_path)
             else:
                 self._engine_setup_pending = True
@@ -1005,8 +1082,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
         if self._selected is None:
             self._set_busy(False)
             return
-        model_path = self._download_dir / self._selected.filename
-        if model_path.is_file():
+        model_path = self._selected.path(self._download_dir)
+        if _is_model_file(model_path):
             self._finish_ai_setup(path, model_path)
         else:
             self._status.setText(self._t("Engine installed; downloading the selected model…"))
@@ -1085,6 +1162,12 @@ class ModelCenterDialog(QtWidgets.QDialog):
     def _begin_download(self, use_when_done: bool) -> None:
         if self._selected is None:
             self._status.setText(self._t("Choose a model first."))
+            return
+        if not self._selected.download_url:
+            self._status.setText(self._t("Choose a gzip-compressed .bin.gz model."))
+            self._set_busy(False)
+            self._scan_local_models()
+            self._populate_catalog()
             return
         self._download_use_when_done = use_when_done
         self._download_dir.mkdir(parents=True, exist_ok=True)
@@ -1203,6 +1286,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._save_file = None
         self._set_busy(False)
         self._status.setText(self._t("Model download complete: {path}", path=path))
+        self._scan_local_models()
         self._populate_catalog()
         if self._download_use_when_done:
             self._use_model(path)

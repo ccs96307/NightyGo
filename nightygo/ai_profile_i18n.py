@@ -1,6 +1,11 @@
 """AI Studio controls and profile validation in the five NightyGo locales."""
 
 PROFILE_ROWS = (
+    ("Add local model…", "Add local model…", "加入本機模型…", "添加本地模型…", "ローカルモデルを追加…", "로컬 모델 추가…"),
+    ("Local model", "Local model", "本機模型", "本地模型", "ローカルモデル", "로컬 모델"),
+    ("Choose a gzip-compressed .bin.gz model.", "Choose a gzip-compressed .bin.gz model.", "請選擇以 gzip 壓縮的 .bin.gz 模型。", "请选择使用 gzip 压缩的 .bin.gz 模型。", "gzip圧縮された.bin.gzモデルを選択してください。", "gzip으로 압축된 .bin.gz 모델을 선택하세요."),
+    ("Local model added by path. Keep the file in place.", "Local model added by path. Keep the file in place.", "已記錄本機模型的路徑，請保留原始檔案。", "已记录本地模型的路径，请保留原始文件。", "ローカルモデルのパスを登録しました。ファイルを移動しないでください。", "로컬 모델 경로를 등록했습니다. 파일을 이동하지 마세요."),
+    ("No matching models.", "No matching models.", "找不到符合條件的模型。", "找不到匹配的模型。", "一致するモデルがありません。", "일치하는 모델이 없습니다."),
     ("AI search profile", "AI search profile", "AI 搜尋設定", "AI 搜索设置", "AI探索設定", "AI 탐색 설정"),
     ("Search budget", "Search budget", "搜尋次數", "搜索次数", "探索回数", "탐색 횟수"),
     ("Search time limit", "Search time limit", "搜尋時間上限", "搜索时间上限", "探索時間の上限", "탐색 제한 시간"),

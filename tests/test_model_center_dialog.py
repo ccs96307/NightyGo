@@ -1,5 +1,6 @@
 """Offscreen model center tests; never access real settings, hardware or networks."""
 
+import gzip
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtTest, QtWidgets
 
 from nightygo.ai_profile import AiProfile
-from nightygo.model_center import HardwareProfile, ModelCenterDialog
+from nightygo.model_center import HardwareProfile, ModelCenterDialog, ModelRecord
 
 
 class ModelCenterDialogTests(unittest.TestCase):
@@ -82,3 +83,40 @@ class ModelCenterDialogTests(unittest.TestCase):
         model = self.directory / "model.bin.gz"
         dialog._use_model(model)
         self.assertEqual(activated, [(str(model), AiProfile(512, 15000))])
+
+    def test_offline_library_discovers_and_deduplicates_models_by_path(self):
+        models = self.directory / "models"
+        models.mkdir()
+        active = models / "kata1-b18c384.bin.gz"
+        active.write_bytes(gzip.compress(b"example"))
+        (models / "another.bin.gz").write_bytes(gzip.compress(b"another"))
+        (models / "invalid.bin.gz").write_bytes(b"html")
+        self.settings.setValue("engine_model", str(active))
+        dialog = self.dialog()
+        self.assertEqual(dialog._models.topLevelItemCount(), 2)
+        self.assertEqual(dialog._selected.local_path, active)
+        self.assertFalse(dialog._download_only_button.isEnabled())
+        dialog._catalog = [ModelRecord("kata1-b18c384", "https://media.katagotraining.org/x.bin.gz")]
+        dialog._populate_catalog()
+        self.assertEqual(dialog._models.topLevelItemCount(), 2)
+        self.assertEqual(dialog._selected.path(models), active)
+        self.assertTrue(dialog._download_only_button.isEnabled())
+        dialog._search.setText("not found")
+        self.assertIsNone(dialog._selected)
+        self.assertFalse(dialog._download_button.isEnabled())
+
+    def test_local_model_preserves_external_path_across_reopens(self):
+        model = self.directory / "my-model.bin.gz"
+        dialog = self.dialog()
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(model), "")):
+            model.write_bytes(b"invalid")
+            dialog._import_model()
+            self.assertIsNone(dialog._selected)
+            model.write_bytes(gzip.compress(b"example"))
+            dialog._import_model()
+            self.assertEqual(dialog._selected.local_path, model)
+            self.assertFalse(self.settings.contains("engine_model"))
+        self.assertEqual(self.dialog()._selected.local_path, model)
+        self.settings.setValue("engine_program", str(self.directory / "settings.ini"))
+        dialog._download_button.click()
+        self.assertEqual(self.settings.value("engine_model"), str(model))

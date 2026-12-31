@@ -70,6 +70,7 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda message: self.statusBar().showMessage(message, 5000)
         )
         self._engine = GtpEngine(self)
+        self._loaded_engine_key = None
         self._engine.statusChanged.connect(self._engine_status_changed)
         self._engine.ready.connect(self._engine_ready)
         self._engine.errorOccurred.connect(
@@ -1076,6 +1077,18 @@ class MainWindow(QtWidgets.QMainWindow):
             self._profile_summary.setToolTip("")
         self._profile_summary.setText(text)
 
+    def _engine_settings_key(self) -> tuple | None:
+        """Identify the executable, weights and config without reading large files."""
+        files = []
+        try:
+            for key in ("engine_program", "engine_model", "engine_config"):
+                path = Path(str(self._settings.value(key, ""))).resolve(strict=True)
+                info = path.stat()
+                files.append((str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+        except (OSError, RuntimeError):
+            return None
+        return tuple(files), str(self._settings.value("engine_arguments", "gtp"))
+
     def preload_saved_engine(self) -> None:
         """Warm up the last configured engine, never auto-play or start a search."""
         if (self._discard_on_close or self._engine.status != GtpEngine.STOPPED
@@ -1139,6 +1152,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_requested = not (preload or self._review_requested or self._move_target)
         self._analysis_status.setText(self._t("Starting KataGo…"))
         logger.info("Starting KataGo for analysis: %s %s", program, arguments)
+        self._loaded_engine_key = self._engine_settings_key()
         self._engine.start(
             EngineConfig(str(program), tuple(arguments), str(config.parent))
         )
@@ -2045,15 +2059,21 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = ModelCenterDialog(self._settings, self)
         dialog.profileChanged.connect(self._refresh_profile_summary)
         dialog.modelSelected.connect(self._model_selected)
-        result = dialog.exec()
-        if result != QtWidgets.QDialog.DialogCode.Accepted:
-            return
-        self._analysis_status.setText(self._t("Starting AI analysis…"))
+        dialog.exec()
 
     def _model_selected(self, path: str) -> None:
         self._refresh_profile_summary()
         logger.info("AI model selected: %s", path)
         self._analysis_requested = True
+        # Profile limits are per search. Don't discard a warmed engine or an
+        # ongoing analysis just because the same network was selected again.
+        if (self._engine.is_running and self._loaded_engine_key is not None
+                and self._engine.status in (GtpEngine.READY, GtpEngine.STARTING, GtpEngine.ANALYZING)
+                and path == str(self._settings.value("engine_model", ""))
+                and self._loaded_engine_key == self._engine_settings_key()):
+            if self._engine.status == GtpEngine.READY:
+                self._request_current_position_analysis()
+            return
         self._analysis_status.setText(self._t("Starting AI analysis…"))
         if self._engine.is_running:
             self._engine.stop()

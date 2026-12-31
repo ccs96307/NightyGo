@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -106,6 +106,35 @@ class DesktopActions(TestCase):
         e.start_analysis.assert_not_called()
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
+
+    def test_reuse_preloaded_engine_until_settings_or_file_changes(self):
+        w, e = self.window, self.engine
+        model = self.folder / "model.bin.gz"
+        model.write_bytes(b"model")
+        w._settings.setValue("engine_model", str(model))
+        for key in ("engine_program", "engine_config"):
+            w._settings.setValue(key, __file__)
+        e._set_status(GtpEngine.STOPPED)
+        e.start = Mock(side_effect=lambda config: e._set_status(GtpEngine.STARTING))
+        e.stop = Mock()
+        with (patch("nightygo.ui.main_window.prepare_gtp_engine", return_value=Path(__file__)),
+              patch.object(GtpEngine, "is_running", new_callable=PropertyMock, return_value=True)):
+            w.preload_saved_engine()
+            w._model_selected(str(model))  # Startup still in progress.
+            e.start_analysis.assert_not_called()
+            e._set_status(GtpEngine.READY)
+            w._model_selected(str(model))
+            w._model_selected(str(model))  # Already analyzing.
+            e.stop.assert_not_called()
+            e.start.assert_called_once()
+            e.start_analysis.assert_called_once()
+            w._settings.setValue("engine_arguments", "gtp -quiet")
+            w._model_selected(str(model))
+            e.stop.assert_called_once()
+            w._settings.setValue("engine_arguments", "gtp")
+            model.write_bytes(b"replacement model")
+            w._model_selected(str(model))
+            self.assertEqual(e.stop.call_count, 2)
 
     def test_language_switch_keeps_entered_search_and_translates_layout_actions(self):
         w = self.window

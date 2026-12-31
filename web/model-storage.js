@@ -1,3 +1,27 @@
+// Hand freshly imported weights straight to the worker instead of reading
+// all the chunks we just wrote. Keep only one short-lived, transferable
+// buffer, with a smaller limit on phones and browsers without a memory hint.
+export function createModelHandoff(memoryGiB, lifetime = 30000) {
+  const limit = (memoryGiB >= 8 ? 256 : memoryGiB >= 4 ? 64 : 16) * 1024 ** 2;
+  let pending = null, timer;
+  function clear() {
+    clearTimeout(timer);
+    pending = null;
+  }
+  function remember(id, bytes) {
+    clear();
+    if (bytes.byteLength > limit) return;
+    pending = {id, bytes};
+    timer = setTimeout(clear, lifetime);
+  }
+  function take(id) {
+    const bytes = pending?.id === id ? pending.bytes : null;
+    clear();
+    return bytes;
+  }
+  return {remember, take, clear};
+}
+
 // Keep one shared connection per tab. Old tabs can otherwise hold a schema
 // upgrade open indefinitely, including retries queued behind the first open.
 export function createModelStorage(translate) {
@@ -62,11 +86,33 @@ export function createModelStorage(translate) {
   const lockName = id => 'nightygo:model-install:' + id;
   const chunkRange = id => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
 
-  function stageInstall(db, id) {
+  function installTransaction(db, stores, signal, write) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['models', 'pendingInstalls'], 'readwrite');
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error || Error(translate('modelStorageIncomplete')));
+      if (signal?.aborted) return reject(signal.reason);
+      const tx = db.transaction(stores, 'readwrite');
+      const abort = () => {
+        // A commit already in progress cannot be cancelled. Let oncomplete
+        // decide the outcome; never delete an already published model.
+        try { tx.abort(); } catch { /* transaction already finishing */ }
+      };
+      signal?.addEventListener('abort', abort, {once:true});
+      tx.oncomplete = () => {
+        signal?.removeEventListener('abort', abort);
+        resolve();
+      };
+      tx.onabort = () => {
+        signal?.removeEventListener('abort', abort);
+        reject(signal?.reason || tx.error || Error(translate('modelStorageIncomplete')));
+      };
+      try { write(tx); } catch (error) {
+        abort();
+        reject(error);
+      }
+    });
+  }
+
+  function stageInstall(db, id, signal) {
+    return installTransaction(db, ['models', 'pendingInstalls'], signal, tx => {
       const existing = tx.objectStore('models').count(id);
       existing.onsuccess = () => {
         if (existing.result) tx.abort();
@@ -106,7 +152,8 @@ export function createModelStorage(translate) {
     }
   }
 
-  async function putModelChunked(model, bytes, onProgress = () => {}) {
+  async function putModelChunked(model, bytes, onProgress = () => {}, signal) {
+    if (signal?.aborted) throw signal.reason;
     const db = await database();
     const chunkSize = 8 * 1024 * 1024;
     const total = bytes.byteLength;
@@ -117,18 +164,15 @@ export function createModelStorage(translate) {
     if (locks) {
       // While the installing page is alive it owns this origin-wide lock.
       // The browser releases it on tab/process exit, allowing orphan cleanup.
-      await locks.request(lockName(model.id), async () => {
-        await stageInstall(db, model.id);
+      await locks.request(lockName(model.id), {signal}, async () => {
+        await stageInstall(db, model.id, signal);
         try {
           for (let index = 0; index < count; index++) {
             const offset = index * chunkSize;
             const end = Math.min(total, offset + chunkSize);
             const last = index === count - 1;
-            await new Promise((resolve, reject) => {
-              const stores = last ? ['modelChunks', 'models', 'pendingInstalls'] : ['modelChunks'];
-              const tx = db.transaction(stores, 'readwrite');
-              tx.oncomplete = resolve;
-              tx.onabort = () => reject(tx.error || Error(translate('modelStorageIncomplete')));
+            const stores = last ? ['modelChunks', 'models', 'pendingInstalls'] : ['modelChunks'];
+            await installTransaction(db, stores, signal, tx => {
               tx.objectStore('modelChunks').add({id: model.id, index, offset, bytes: bytes.slice(offset, end)});
               if (last) {
                 tx.objectStore('models').add(metadata);
@@ -147,10 +191,7 @@ export function createModelStorage(translate) {
 
     // Without Web Locks there is no reliable way to distinguish an abandoned
     // install from another active tab. Commit the whole install atomically.
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(['models', 'modelChunks'], 'readwrite');
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error || Error(translate('modelStorageIncomplete')));
+    await installTransaction(db, ['models', 'modelChunks'], signal, tx => {
       const chunks = tx.objectStore('modelChunks');
       function write(index) {
         const offset = index * chunkSize;
@@ -158,6 +199,7 @@ export function createModelStorage(translate) {
         // Give the structured clone just this chunk's backing buffer.
         const request = chunks.add({id: model.id, index, offset, bytes: bytes.slice(offset, end)});
         request.onsuccess = () => {
+          if (signal?.aborted) return;
           if (index + 1 < count) {
             write(index + 1);
           } else {
@@ -170,14 +212,23 @@ export function createModelStorage(translate) {
     onProgress(total, total, count, count);
   }
 
-  async function getModel(id) {
+  async function getModel(id, signal) {
     const db = await database();
+    if (signal?.aborted) throw signal.reason;
     return new Promise((resolve, reject) => {
       const tx = db.transaction(['models', 'modelChunks']);
+      const abort = () => {
+        try { tx.abort(); } catch { /* already committed */ }
+      };
+      signal?.addEventListener('abort', abort, {once: true});
       const request = tx.objectStore('models').get(id);
       let model, restored = 0, expectedIndex = 0, invalid = false;
-      tx.onabort = () => reject(tx.error || Error(translate('modelStorageIncomplete')));
+      tx.onabort = () => {
+        signal?.removeEventListener('abort', abort);
+        reject(signal?.reason || tx.error || Error(translate('modelStorageIncomplete')));
+      };
       tx.oncomplete = () => {
+        signal?.removeEventListener('abort', abort);
         if (invalid || (model?.chunks && (restored !== model.size || expectedIndex !== model.chunks))) {
           reject(Error(translate('modelStorageIncomplete')));
         } else {

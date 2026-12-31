@@ -43,17 +43,51 @@ async function configureInference(engine) {
     engine._kgeSetTransformerRows(1);
   }
 }
-async function load({bytes, size}, onProgress = () => {}) {
-  boardSize = size;
-  moduleInstance = await createKata({locateFile: name => new URL(`assets/engine/${name}`, self.location.href).href});
+let warmedPosition = null, networkStarted = false;
+async function prepareModule() {
+  if (!moduleInstance) {
+    moduleInstance = await createKata({locateFile: name => new URL(`assets/engine/${name}`, self.location.href).href});
+  }
+}
+async function load(data, onProgress = () => {}) {
+  boardSize = data.size;
+  warmedPosition = null;
+  // The app creates one worker per network. Direct worker clients can also
+  // load again: never give them the previous engine's retained search tree.
+  if (networkStarted) moduleInstance = null;
+  await prepareModule();
+  networkStarted = true;
   await configureInference(moduleInstance);
   onProgress('loadingNetwork');
-  moduleInstance.FS.writeFile('/nightygo-model.bin.gz', new Uint8Array(bytes));
-  const ok = await moduleInstance.ccall('kgeLoad','number',['string','number'],['/nightygo-model.bin.gz',boardSize],{async:true});
-  if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
+  const path = '/nightygo-model.bin.gz';
+  // The page transfers this ArrayBuffer. MEMFS may take ownership rather than
+  // duplicating it. The single-worker evaluator borrows the parsed model, not
+  // the file, so release compressed bytes on both success and failure.
+  moduleInstance.FS.writeFile(path, new Uint8Array(data.bytes), {canOwn:true});
+  data.bytes = null;
+  try {
+    const ok = await moduleInstance.ccall('kgeLoad','number',['string','number'],[path,boardSize],{async:true});
+    if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
+  } finally {
+    moduleInstance.FS.unlink(path);
+  }
   inferenceBatchLimit = moduleInstance._kgeInferenceBatchLimit();
   return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
 }
+
+function positionKey({moves, toPlay, komi, rules = '', handicap = 0}) {
+  return JSON.stringify([boardSize, moves, toPlay, komi, rules, handicap]);
+}
+
+async function warmNetwork(position, requestId) {
+  // Let queued foreground requests take priority. Prime GPU shaders with one
+  // raw eval only: never touch MCTS visits, RNG, or searched candidates.
+  await yieldToWorker();
+  if (latestRequestId !== requestId) return;
+  const result = await evaluateMoves(position);
+  warmedPosition = {key: positionKey(position), result};
+}
+
 function normalizeValue(vals) {
   const maxLogit=Math.max(vals[0],vals[1],vals[2]);
   const probs=[vals[0],vals[1],vals[2]].map(x=>Math.exp(x-maxLogit));
@@ -230,13 +264,24 @@ self.onmessage=({data})=>{
   const run=async()=>{
     try{
       let result;
-      if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
+      if(data.type==='prepare')await prepareModule();
+      else if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
       else if(data.type==='reviewBatch')result=await reviewBatch(data);
-      else if(data.type==='analyze')result=await evaluateMoves(data);
+      else if(data.type==='analyze'){
+        result = warmedPosition && warmedPosition.key === positionKey(data)
+          ? warmedPosition.result : await evaluateMoves(data);
+        warmedPosition = null;
+      }
       else if(data.type==='analyzeCandidates')result=await analyzeCandidates(data, message => self.postMessage({requestId:data.requestId, ...message}), () => data.requestId <= lastStoppedAnalysis);
       else if(data.type==='search')result=await searchMoves(data, () => data.requestId <= lastStoppedAnalysis);
       else throw new Error(`Unknown worker request: ${data.type}`);
       self.postMessage({requestId:data.requestId,type:data.type==='load'?'loaded':data.type,result});
+      if (data.type === 'load' && data.warmup && result.gpu) {
+        // Loading already succeeded. A later real request must report its own
+        // error, never a second response for the completed load.
+        try { await warmNetwork(data.warmup, data.requestId); }
+        catch (error) { console.warn('KataGo warm-up skipped:', error); }
+      }
     }catch(error){self.postMessage({requestId:data.requestId,type:'error',message:error.message||String(error)});}
   };
   requestQueue=requestQueue.then(run,run);

@@ -1,7 +1,7 @@
 import {candidateMark, drawCandidateMark, formatPointLoss, POINT_LOSS_BANDS, TOP_MOVE_RING} from './candidate-marks.js';
 import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
-import {createModelStorage} from './model-storage.js';
+import {createModelHandoff, createModelStorage} from './model-storage.js';
 import {bindBoardPointers} from "./placement-input.js";
 import {sgfBoardSize, decodePoint, engineRecord, isSgfPass, replayPath, reviewFrames} from "./sgf-position.js";
 import {makeRecovery, readRecovery} from './recovery.js';
@@ -138,6 +138,8 @@ const skyStartedAt = performance.now() / 1000;
 const treePan = {x:0, y:0, width:320, height:240, root:null, dragging:false, moved:false, lastX:0, lastY:0};
 let modelProgressMode=null;
 const {putModelChunked, getModel, listModels} = createModelStorage(tr);
+const importedModel = createModelHandoff(navigator.deviceMemory);
+let modelLoad = null, modelDownload = null;
 let variationPreview = null;
 let rootEvaluation = null;
 let evaluationFailureKey = null;
@@ -277,6 +279,7 @@ function terminateEngineWorker() {
   for (const cancel of [...engineRequestCancels.values()]) cancel();
   engineWorker?.terminate();
   engineWorker = null;
+  activeModelId = '';
   engineReady = false;
   engineBoardSize = 0;
   clearPositionAnalysis();
@@ -328,7 +331,7 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
     worker.addEventListener('error', onError);
     worker.addEventListener('messageerror', onMessageError);
     try {
-      const metadata = type === 'load' ? {} : {
+      const metadata = type === 'load' || type === 'prepare' ? {} : {
         rules: requestedRoot?.props.RU?.[0] || '',
         handicap: Number(requestedRoot?.props.HA?.[0]) || 0,
       };
@@ -350,7 +353,7 @@ function updateCandidateSearch(data) {
 }
 function gameKomi() { return Number(root.props.KM?.[0] ?? 6.5); }
 function movesForPath(nodes = path) { return engineRecord(nodes); }
-async function refreshModels() {
+async function refreshModels(preferredId = activeModelId) {
   const models = await listModels();
   modelAvailable = models.length > 0;
   const select = $('#model-select');
@@ -358,7 +361,7 @@ async function refreshModels() {
     ? models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · ${(m.size / 1048576).toFixed(1)} MB</option>`).join('')
     : `<option value="">${tr('noModel')}</option>`;
   const remembered = localStorage.getItem('ng.last-model-id');
-  if (activeModelId && models.some(m => m.id === activeModelId)) select.value = activeModelId;
+  if (preferredId && models.some(m => m.id === preferredId)) select.value = preferredId;
   else if (remembered && models.some(m => m.id === remembered)) select.value = remembered;
   else if (models.length) select.value = models[0].id;
 
@@ -413,9 +416,10 @@ async function importModel(file) {
         percent: Math.round(saved / total * 100), chunk, totalChunks
       });
     });
-    activeModelId = id;
-    localStorage.setItem('ng.last-model-id', id);
-    await refreshModels();
+    // Selection is not activation: cancelling must leave the running model
+    // and the saved last-used id intact.
+    if ($('#model-dialog').open) importedModel.remember(id, bytes.buffer);
+    await refreshModels(id);
     toast(tr('modelSavedLocal'));
   } catch (error) {
     status.textContent = error.name === 'QuotaExceededError' ? tr('modelStorageInsufficient') : error.message;
@@ -425,9 +429,14 @@ async function importModel(file) {
   }
 }
 async function downloadOfficialModel(url,name){
-  const dialog=$('#model-loading-dialog');beginModelProgress('download');
+  if (modelProgressMode === 'download') return;
+  cancelModelLoad();
+  importedModel.clear();
+  const controller = new AbortController();
+  modelDownload = controller;
+  beginModelProgress('download');
   try{
-    const response=await fetch(url);if(!response.ok)throw Error(`HTTP ${response.status}`);
+    const response=await fetch(url, {signal:controller.signal});if(!response.ok)throw Error(`HTTP ${response.status}`);
     const total=Number(response.headers.get('content-length'))||0,reader=response.body?.getReader();let bytes;
     setModelProgressStage('download',{status:'downloadConnected'});
     if(reader&&total){
@@ -438,29 +447,123 @@ async function downloadOfficialModel(url,name){
       const chunks=[];let loaded=0;while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);loaded+=value.length;setModelProgressStage('download',{status:'downloadedSize',values:{loaded:(loaded/1048576).toFixed(1)},detailKey:'downloadProgressIndeterminate'})}bytes=new Uint8Array(loaded);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
     }else bytes=new Uint8Array(await response.arrayBuffer());
     if(bytes.byteLength<1024||bytes[0]!==31||bytes[1]!==139)throw Error(tr('invalidModelFile'));
+    if (controller.signal.aborted) return;
     const storage=await navigator.storage?.estimate?.();if(storage?.quota&&storage.quota-storage.usage<bytes.byteLength*1.05)throw Error(tr('modelStorageInsufficient'));
+    if (controller.signal.aborted) return;
     const id=crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,model={id,name,size:bytes.byteLength,added:Date.now()};
     setModelProgressStage('save',{status:'savingModelLocally',value:0,max:bytes.byteLength});
-    await putModelChunked(model,bytes,(saved,totalBytes,index,totalChunks)=>setModelProgressStage('save',{status:'savingModelLocally',values:{loaded:(saved/1048576).toFixed(1),total:(totalBytes/1048576).toFixed(1)},value:saved,max:totalBytes,detailKey:'storageProgress',detailValues:{loaded:(saved/1048576).toFixed(1),total:(totalBytes/1048576).toFixed(1),percent:Math.round(saved/totalBytes*100),chunk:index,totalChunks}}));
-    localStorage.setItem('ng.last-model-id',id);if(!storedAiConfig())saveAiConfig(DEFAULT_AI_CONFIG);activeModelId=id;await refreshModels();
-    setModelProgressStage('load',{status:'initializingEngine'});if($('#model-dialog').open)$('#model-dialog').close();terminateEngineWorker();engineReady=false;
-    const loaded=await engineRequest('load',{bytes:bytes.buffer,size:boardSize()});engineReady=true;engineBoardSize=boardSize();modelBackendGpu=loaded.gpu;modelVersion=loaded.version;
-    $('#analyze-position').disabled=false;$('#play-ai').disabled=false;$('#review-game').disabled=false;refreshGpuLanguage();$('#engine-message').textContent=tr(loaded.gpu?'modelLoadedGpu':'modelLoadedCpu',{version:loaded.version});refreshAiSetup();finishModelProgress();if(resumeAnalysisAfterConfig){resumeAnalysisAfterConfig=false;toggleAnalysis()}await new Promise(resolve=>setTimeout(resolve,450));toast(tr('modelInstalled'));
-  }catch(error){toast(error.name==='QuotaExceededError'?tr('modelStorageInsufficient'):error.message.includes('Failed to fetch')?tr('downloadCorsError'):error.message);throw error}
-  finally{if(dialog.open)dialog.close();dialog.classList.remove('background-load');modelProgressMode=null;const progress=$('#model-loading-progress');progress.classList.remove('is-determinate');progress.removeAttribute('value');progress.removeAttribute('max')}
+    await putModelChunked(model, bytes, (saved, totalBytes, chunk, totalChunks) => {
+      if (controller.signal.aborted) return;
+      const loaded = (saved / 1048576).toFixed(1), total = (totalBytes / 1048576).toFixed(1);
+      setModelProgressStage('save', {
+        status:'savingModelLocally', values:{loaded, total}, value:saved, max:totalBytes,
+        detailKey:'storageProgress',
+        detailValues:{loaded, total, percent:Math.round(saved / totalBytes * 100), chunk, totalChunks},
+      });
+    }, controller.signal);
+    if (controller.signal.aborted) return;
+    if (!storedAiConfig()) saveAiConfig(DEFAULT_AI_CONFIG);
+    await refreshModels(id);
+    if (!controller.signal.aborted) await loadSelectedModel({id, downloaded: bytes.buffer});
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    toast(error.name === 'QuotaExceededError' ? tr('modelStorageInsufficient')
+      : error.message.includes('Failed to fetch') ? tr('downloadCorsError') : error.message);
+    throw error;
+  } finally {
+    if (modelDownload === controller) {
+      modelDownload = null;
+      if (modelProgressMode === 'download' && !modelLoad) closeModelProgress();
+    }
+  }
 }
-async function loadSelectedModel({automatic=false,id=$('#model-select').value}={}){
-  if(!id)throw Error(tr('needModel'));
-  if(!automatic&&!storedAiConfig())throw Error(tr('needProfile'));
-  if(automatic&&!storedAiConfig())saveAiConfig(DEFAULT_AI_CONFIG);
-  beginModelProgress(automatic?'background':'foreground');
-  $('#analyze-position').disabled=true;$('#play-ai').disabled=true;$('#review-game').disabled=true;
-  try{
-    const model=await getModel(id);if(!model)throw Error(tr('modelNotFound'));
-    terminateEngineWorker();engineReady=false;
-    const loaded=await engineRequest('load',{bytes:model.bytes,size:boardSize()});
-    activeModelId=id;localStorage.setItem('ng.last-model-id',id);engineBoardSize=boardSize();engineReady=true;modelBackendGpu=loaded.gpu;modelVersion=loaded.version;analyzedNode=null;analyzedBoard=null;ownershipMap=null;showAiOwnership=false;updateOverlayToggles();refreshGpuLanguage();$('#engine-message').textContent=tr(loaded.gpu?'modelLoadedGpu':'modelLoadedCpu',{version:loaded.version});$('#analyze-position').disabled=false;$('#play-ai').disabled=false;$('#review-game').disabled=false;refreshAiSetup();$('#model-dialog').close();finishModelProgress();await new Promise(resolve=>setTimeout(resolve,350));if(!automatic)toast(tr('modelLoaded'));
-  }finally{const dialog=$('#model-loading-dialog');if(dialog.open)dialog.close();dialog.classList.remove('background-load');modelProgressMode=null}
+
+function closeModelProgress() {
+  const dialog = $('#model-loading-dialog');
+  if (dialog.open) dialog.close();
+  dialog.classList.remove('background-load');
+  modelProgressMode = null;
+}
+
+function cancelModelLoad() {
+  if (!modelLoad) return;
+  modelLoad.controller.abort();
+  modelLoad = null;
+  terminateEngineWorker();
+  closeModelProgress();
+}
+
+async function activateModel(job, downloaded) {
+  const {id, size, controller} = job;
+  const {signal} = controller;
+  try {
+    terminateEngineWorker();
+    // Compile/instantiate the worker in parallel with restoring the network.
+    const bytes = downloaded || importedModel.take(id);
+    const [model] = await Promise.all([
+      bytes ? {bytes} : getModel(id, signal),
+      engineRequest('prepare'),
+    ]);
+    if (signal.aborted) return;
+    if (!model) throw Error(tr('modelNotFound'));
+    const warmup = {moves:movesForPath(), toPlay, komi:gameKomi(),
+      rules:root.props.RU?.[0] || '', handicap:Number(root.props.HA?.[0]) || 0};
+    const loaded = await engineRequest('load', {bytes:model.bytes, size, warmup});
+    if (signal.aborted) return;
+    if (size !== boardSize()) throw Error(tr('boardSizeChanged'));
+    localStorage.setItem('ng.last-model-id', id);
+    activeModelId = id;
+    engineBoardSize = size;
+    engineReady = true;
+    modelBackendGpu = loaded.gpu;
+    modelVersion = loaded.version;
+    refreshGpuLanguage();
+    $('#engine-message').textContent = tr(loaded.gpu ? 'modelLoadedGpu' : 'modelLoadedCpu', {version:loaded.version});
+    refreshAnalysisButton();
+    refreshAiSetup();
+    finishModelProgress();
+    if (!job.automatic) {
+      $('#model-dialog').close();
+      toast(tr(downloaded ? 'modelInstalled' : 'modelLoaded'));
+    }
+  } catch (error) {
+    if (signal.aborted) return;
+    controller.abort();
+    terminateEngineWorker();
+    refreshGpuLanguage();
+    refreshAiSetup();
+    throw error;
+  } finally {
+    // Never hide a newer selection's progress or install a retired worker.
+    if (modelLoad === job) {
+      modelLoad = null;
+      closeModelProgress();
+    }
+  }
+}
+
+async function loadSelectedModel({automatic=false, id=$('#model-select').value, downloaded=null}={}) {
+  if (!id) throw Error(tr('needModel'));
+  if (!automatic && !storedAiConfig()) throw Error(tr('needProfile'));
+  if (automatic && !storedAiConfig()) saveAiConfig(DEFAULT_AI_CONFIG);
+  const size = boardSize();
+  if (modelLoad?.id === id && modelLoad.size === size) {
+    if (!automatic) modelLoad.automatic = false;
+    return modelLoad.promise;
+  }
+  cancelModelLoad();
+  if (engineReady && activeModelId === id && engineBoardSize === size) {
+    // Profile/search limits are read per request. Reapplying them should
+    // preserve the live search tree, model and worker.
+    if (!automatic) $('#model-dialog').close();
+    return;
+  }
+  if (downloaded) setModelProgressStage('load',{status:'initializingEngine'});
+  else beginModelProgress(automatic ? 'background' : 'foreground');
+  const job = {id, size, automatic, controller:new AbortController()};
+  modelLoad = job;
+  job.promise = activateModel(job, downloaded);
+  return job.promise;
 }
 function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
 function updateCandidateVisitSummary() {
@@ -1049,7 +1152,12 @@ function loadSgfTree(tree, collection = [tree]) {
   refresh();
   if (saveRecovery()) toast(tr('loaded'));
 }
-function refresh(){if (reviewSession && (reviewSession.line[0] !== root || reviewSession.komi !== gameKomi())) {reviewSession=null;renderReviewResults()}if(analysisActive&&engineBoardSize&&engineBoardSize!==boardSize())stopAnalysis();else if(analysisActive&&analysisTargetNode&&(analysisTargetNode!==current||analysisTargetBoard!==board||analysisTargetKomi!==gameKomi()))requestAnalysisRestart();if(ruleEstimateBoard&&(ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5))){ruleEstimate=null;ruleOwnershipMap=null;deadStoneMap=null;ruleEstimateBoard=null;ruleEstimateNode=null;ruleEstimateKomi=null;showRuleEstimate=false;showDeadSuggestions=false}if(engineBoardSize&&engineBoardSize!==boardSize()){terminateEngineWorker();$('#engine-message').textContent=tr('boardSizeChanged')}if(analyzedNode&&(analyzedNode!==current||analyzedBoard!==board||analyzedKomi!==gameKomi())){clearPositionAnalysis();if(engineReady)$('#engine-message').textContent=tr(analysisActive?'analysisRunning':'positionChanged')}updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
+function refresh(){
+  if (modelLoad && modelLoad.size !== boardSize()) {
+    cancelModelLoad();
+    $('#engine-message').textContent = tr('boardSizeChanged');
+  }
+  if (reviewSession && (reviewSession.line[0] !== root || reviewSession.komi !== gameKomi())) {reviewSession=null;renderReviewResults()}if(analysisActive&&engineBoardSize&&engineBoardSize!==boardSize())stopAnalysis();else if(analysisActive&&analysisTargetNode&&(analysisTargetNode!==current||analysisTargetBoard!==board||analysisTargetKomi!==gameKomi()))requestAnalysisRestart();if(ruleEstimateBoard&&(ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5))){ruleEstimate=null;ruleOwnershipMap=null;deadStoneMap=null;ruleEstimateBoard=null;ruleEstimateNode=null;ruleEstimateKomi=null;showRuleEstimate=false;showDeadSuggestions=false}if(engineBoardSize&&engineBoardSize!==boardSize()){terminateEngineWorker();$('#engine-message').textContent=tr('boardSizeChanged')}if(analyzedNode&&(analyzedNode!==current||analyzedBoard!==board||analyzedKomi!==gameKomi())){clearPositionAnalysis();if(engineReady)$('#engine-message').textContent=tr(analysisActive?'analysisRunning':'positionChanged')}updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
 function restorePanelOrder(){const panelBox=$('#side-panels'),fallback=['analysis-panel','tree-panel','info-panel'];let order=readStore('ng.panel-order',fallback);if(!Array.isArray(order)||new Set(order).size!==fallback.length||fallback.some(id=>!order.includes(id)))order=fallback;for(const id of order){const panel=document.getElementById(id);if(panel)panelBox.append(panel)}}
 function savePanelOrder(){writeStore('ng.panel-order',[...$('#side-panels').children].map(panel=>panel.id))}
 function bindPanelReordering(){
@@ -1838,6 +1946,13 @@ function bind(){
    const rect = e.currentTarget.getBoundingClientRect(), length = reviewSession?.points.length;
    if (length) jumpReview(Math.round(Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))*(length-1)));
  };
+ $('#model-loading-dialog').addEventListener('cancel', () => {
+   modelDownload?.abort();
+   modelDownload = null;
+   if (modelLoad) cancelModelLoad();
+   else closeModelProgress();
+ });
+ $('#model-dialog').addEventListener('close', importedModel.clear);
  $('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
  $('#markup-tool').onchange=e=>{pendingLinePoint=null;$('#markup-label').disabled=e.target.value!=='LB';drawBoard()};$('#markup-label').disabled=true;const canvas=$('#go-board');bindBoardPointers(canvas, {
    pointAt(event) {
@@ -1871,5 +1986,5 @@ function bind(){
  $('#font-size').oninput=e=>{$('#font-value').value=`${e.target.value} px`;document.documentElement.style.setProperty('--font',`${e.target.value}px`)};$('#preview-sound').onclick=()=>playSound($('#placement-sound').value);$('#theme').onchange=e=>applyInterfaceTheme(e.target.value);$('#motion').onchange=e=>{prefs.motion=e.target.value;drawBoard()};$('#board-material').onchange=e=>{prefs.board=e.target.value;drawBoard()};$('#stone-material').onchange=e=>{prefs.stones=e.target.value;drawBoard();drawStonePreviews()};$('#settings-dialog form').onsubmit=applySettings;$('#settings-dialog').addEventListener('close',()=>{if($('#settings-dialog').returnValue!=='default')restoreSettings()});
  $('#install-app').onclick=async()=>{if(pendingInstall){pendingInstall.prompt();pendingInstall=null;$('#install-app').hidden=true}};window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();pendingInstall=e;$('#install-app').hidden=false});window.addEventListener('beforeunload',e=>{if(root&&dirty){saveRecovery();e.preventDefault();e.returnValue=''}});
 }
-function init(){restorePanelOrder();applyLanguage();applyPrefs();drawStonePreviews();bind();bindPanelReordering();restoreRecovery();refresh();refreshModels().then(models=>{const remembered=localStorage.getItem('ng.last-model-id');if(remembered&&models.some(model=>model.id===remembered))loadSelectedModel({automatic:true,id:remembered}).catch(error=>{console.warn('Could not restore the last KataGo model',error);toast(error.message)})}).catch(error=>console.warn('Could not read local models',error));checkGpu();if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js?version=' + APP_VERSION).catch(()=>{});}
+function init(){restorePanelOrder();applyLanguage();applyPrefs();drawStonePreviews();bind();bindPanelReordering();restoreRecovery();refresh();refreshModels().then(models=>{const remembered=localStorage.getItem('ng.last-model-id');if(remembered&&!modelProgressMode&&!engineReady&&!$('#model-dialog').open&&models.some(model=>model.id===remembered))loadSelectedModel({automatic:true,id:remembered}).catch(error=>{console.warn('Could not restore the last KataGo model',error);toast(error.message)})}).catch(error=>console.warn('Could not read local models',error));checkGpu();if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js?version=' + APP_VERSION).catch(()=>{});}
 init();

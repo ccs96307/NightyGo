@@ -15,6 +15,12 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("Main line", "Main line", "只看主線", "只看主线", "本譜のみ", "본보만"),
+    ("Fit tree", "Fit tree", "縮放全樹", "缩放全树", "全体表示", "전체 보기"),
+    ("First position", "First position", "回到開局", "回到开局", "初期局面", "처음으로"),
+    ("Last position", "Last position", "跳到末手", "跳到末手", "最終手", "마지막 수"),
+    ("Undo tree edit", "Undo tree edit", "復原棋譜樹編輯", "撤销棋谱树编辑", "棋譜ツリーの編集を元に戻す", "기보 트리 편집 취소"),
+    ("Delete this branch ({count} nodes)?", "Delete this branch ({count} nodes)?", "刪除此分支（共 {count} 個節點）？", "删除此分支（共 {count} 个节点）？", "この分岐（{count} ノード）を削除しますか？", "이 분기(노드 {count}개)를 삭제할까요?"),
     ("Language", "Language", "語言", "语言", "言語", "언어"),
     ("Go · Study Studio", "GO  ·  STUDY STUDIO", "圍棋 · 棋譜工作室", "围棋 · 棋谱工作室", "碁 · 棋譜スタジオ", "바둑 · 기보 스튜디오"),
     ("File", "File", "檔案", "文件", "ファイル", "파일"),

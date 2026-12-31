@@ -124,6 +124,15 @@ class MainWindow(QtWidgets.QMainWindow):
         tree_layout = QtWidgets.QVBoxLayout(tree_panel)
         tree_layout.setContentsMargins(0, 0, 0, 0)
         tree_layout.addWidget(self._collection_selector)
+        tree_actions = QtWidgets.QHBoxLayout()
+        main_only = QtWidgets.QPushButton("Main line")
+        main_only.setCheckable(True)
+        main_only.toggled.connect(self._game_tree.set_main_only)
+        fit_tree = QtWidgets.QPushButton("Fit tree")
+        fit_tree.clicked.connect(self._game_tree.fit_tree)
+        tree_actions.addWidget(main_only)
+        tree_actions.addWidget(fit_tree)
+        tree_layout.addLayout(tree_actions)
         tree_layout.addWidget(self._game_tree, 1)
         self._tree_dock.setWidget(tree_panel)
         self._displayed_root = self._controller.root
@@ -311,8 +320,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._language_button.setMenu(self._language_menu)
         header_toolbar.addWidget(self._language_button)
         controls = QtWidgets.QHBoxLayout()
+        self._first_button = QtWidgets.QToolButton()
+        self._last_button = QtWidgets.QToolButton()
+        for button, icon, label, callback in (
+            (self._first_button, "SP_MediaSkipBackward", "First position", self._controller.first),
+            (self._last_button, "SP_MediaSkipForward", "Last position", self._controller.last),
+        ):
+            button.setIcon(self.style().standardIcon(getattr(QtWidgets.QStyle.StandardPixmap, icon)))
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.setMinimumSize(36, 36)
+            button.clicked.connect(callback)
+        controls.addWidget(self._first_button)
         controls.addWidget(self._previous_button)
         controls.addWidget(self._next_button)
+        controls.addWidget(self._last_button)
         controls.addWidget(self._variations)
         controls.addStretch(1)
         controls.addWidget(self._capture_label)
@@ -510,10 +532,13 @@ class MainWindow(QtWidgets.QMainWindow):
         comment = menu.addAction("Edit current comment")
         comment.triggered.connect(self._comments_dock.show)
         menu.addSeparator()
-        mainline = menu.addAction("Make current variation the main line")
-        mainline.triggered.connect(self._controller.make_current_variation_mainline)
-        delete = menu.addAction("Delete current variation")
-        delete.triggered.connect(self._controller.delete_current_variation)
+        self._promote_action = menu.addAction("Make current variation the main line")
+        self._promote_action.triggered.connect(self._controller.make_current_variation_mainline)
+        self._delete_action = menu.addAction("Delete current variation")
+        self._delete_action.triggered.connect(self._confirm_delete_variation)
+        self._tree_undo_action = menu.addAction("Undo tree edit")
+        self._tree_undo_action.setShortcut("Ctrl+Alt+Z")
+        self._tree_undo_action.triggered.connect(self._controller.undo_tree_edit)
         markup_menu = menu.addMenu("Add board markup")
         tools = (
             ("Triangle", "triangle"),
@@ -529,6 +554,20 @@ class MainWindow(QtWidgets.QMainWindow):
             action.triggered.connect(
                 lambda _checked=False, selected=mode: self._select_markup_tool(selected)
             )
+
+    def _confirm_delete_variation(self) -> None:
+        count = 0
+        pending = [self._controller.current_node]
+        while pending:
+            count += 1
+            pending.extend(pending.pop().children)
+        answer = QtWidgets.QMessageBox.question(
+            self, self._t("Delete current variation"),
+            self._t("Delete this branch ({count} nodes)?", count=count),
+            defaultButton=QtWidgets.QMessageBox.StandardButton.No,
+        )
+        if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+            self._controller.delete_current_variation()
 
     def _create_file_menu(self) -> None:
         menu = self.menuBar().addMenu("File")
@@ -1680,6 +1719,11 @@ class MainWindow(QtWidgets.QMainWindow):
             "\n".join(self._controller.current_node.values("C"))
         )
         self._refresh_tree()
+        self._first_button.setEnabled(self._controller.session.can_undo)
+        self._last_button.setEnabled(self._controller.session.can_advance)
+        self._tree_undo_action.setEnabled(self._controller.can_undo_tree_edit)
+        self._promote_action.setEnabled(self._controller.can_promote)
+        self._delete_action.setEnabled(self._controller.session.can_undo)
         self._undo_button.setEnabled(self._controller.session.can_undo)
         self._redo_button.setEnabled(self._controller.session.can_advance)
         self._previous_button.setEnabled(self._controller.session.can_undo)

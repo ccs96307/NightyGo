@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6 import QtCore
@@ -26,6 +27,13 @@ def _encode_point(point: tuple[int, int]) -> str:
     return chr(ord("a") + x) + chr(ord("a") + y)
 
 
+@dataclass(frozen=True)
+class _TreeEdit:
+    cursor: SgfNode
+    changes: tuple[tuple[SgfNode, SgfNode, int], ...]
+    deleted: bool = False
+
+
 class GameController(QtCore.QObject):
     """Own the current SGF collection and expose game actions to any UI."""
 
@@ -39,6 +47,7 @@ class GameController(QtCore.QObject):
         self.collection = SgfCollection([self.session.root])
         self.game_index = 0
         self._game_sessions = {0: self.session}
+        self._tree_history: dict[int, list[_TreeEdit]] = {}
         self._current_path = ""
         self._last_error = ""
         self._saved_document = serialize_sgf(self.collection)
@@ -124,6 +133,7 @@ class GameController(QtCore.QObject):
         self.collection = SgfCollection([self.session.root])
         self.game_index = 0
         self._game_sessions = {0: self.session}
+        self._tree_history: dict[int, list[_TreeEdit]] = {}
         self._current_path = ""
         self._saved_document = serialize_sgf(self.collection)
         self.filePathChanged.emit("")
@@ -196,6 +206,7 @@ class GameController(QtCore.QObject):
         self.session = session
         self.game_index = 0
         self._game_sessions = {0: session}
+        self._tree_history.clear()
         self._saved_document = serialize_sgf(collection)
         self._current_path = str(path)
         self.filePathChanged.emit(self._current_path)
@@ -257,6 +268,7 @@ class GameController(QtCore.QObject):
         self.session = session
         self.game_index = 0
         self._game_sessions = {0: session}
+        self._tree_history.clear()
         self._current_path = ""
         self._saved_document = ""
         self.filePathChanged.emit("")
@@ -349,31 +361,78 @@ class GameController(QtCore.QObject):
             values.append(value)
         self._publish()
 
-    @QtCore.Slot()
+    def first(self) -> bool:
+        return self.navigate_to(self.root)
+
+    def last(self) -> bool:
+        node = self.current_node
+        while node.children:
+            node = node.children[0]
+        return self.navigate_to(node)
+
+    @property
+    def can_promote(self) -> bool:
+        path = self.session.path
+        return any(p.children[0] is not n for p, n in zip(path, path[1:]))
+
+    @property
+    def can_undo_tree_edit(self) -> bool:
+        return bool(self._tree_history.get(self.game_index))
+
+    @QtCore.Slot(result=bool)
     def delete_current_variation(self) -> bool:
-        """Delete the current node and its descendants, returning to its parent."""
+        """Detach only this subtree, retaining its identity for undo."""
         if len(self.session.path) <= 1:
             self._emit_error("The root position cannot be deleted")
             return False
-        node = self.session.current_node
-        parent = self.session.path[-2]
-        parent.children.pop(next(i for i, child in enumerate(parent.children) if child is node))
+        parent, node = self.session.path[-2:]
+        index = next(i for i, child in enumerate(parent.children) if child is node)
         self.session.navigate_to(parent)
+        parent.children.pop(index)
+        edit = _TreeEdit(node, ((parent, node, index),), deleted=True)
+        self._tree_history.setdefault(self.game_index, []).append(edit)
         self._publish()
         return True
 
     @QtCore.Slot(result=bool)
     def make_current_variation_mainline(self) -> bool:
-        """Move the current variation to the first-child (main line) position."""
-        if len(self.session.path) <= 1:
-            self._emit_error("The root position has no parent variation")
+        """Promote all forks on the selected line, not just its final move."""
+        changes = []
+        path = self.session.path
+        for parent, node in zip(path, path[1:]):
+            index = next(i for i, child in enumerate(parent.children) if child is node)
+            if index:
+                parent.children.insert(0, parent.children.pop(index))
+                changes.append((parent, node, index))
+        if not changes:
             return False
-        node = self.session.current_node
-        parent = self.session.path[-2]
-        index = next(i for i, child in enumerate(parent.children) if child is node)
-        if index:
-            parent.children.insert(0, parent.children.pop(index))
-            self._publish()
+        edit = _TreeEdit(self.current_node, tuple(changes))
+        self._tree_history.setdefault(self.game_index, []).append(edit)
+        self._publish()
+        return True
+
+    @QtCore.Slot(result=bool)
+    def undo_tree_edit(self) -> bool:
+        """Reverse only the affected edges; keep subsequent moves and comments."""
+        if not self.can_undo_tree_edit:
+            return False
+        history = self._tree_history[self.game_index]
+        edit = history[-1]
+        for parent, node, index in reversed(edit.changes):
+            if not edit.deleted:
+                parent.children.pop(0)
+            parent.children.insert(index, node)
+        try:
+            self.session.navigate_to(edit.cursor)
+        except SgfError as error:
+            for parent, node, index in edit.changes:
+                parent.children.pop(index)
+                if not edit.deleted:
+                    parent.children.insert(0, node)
+            self._emit_error(str(error))
+            return False
+        history.pop()
+        self._publish()
         return True
 
     def _navigate(self, callback) -> bool:

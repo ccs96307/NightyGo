@@ -99,6 +99,7 @@ class GameTreeView(QtWidgets.QGraphicsView):
         self.setBackgroundBrush(QtGui.QColor("#faf8f3"))
         self._font_size = 14
         self._stone_material = "classic"
+        self._main_only = False
         self._root = None
         self._current = None
         self._board_size = 19
@@ -158,14 +159,37 @@ class GameTreeView(QtWidgets.QGraphicsView):
         if self._root is not None:
             self.set_tree(self._root, self._current, self._board_size)
 
+    def set_main_only(self, enabled: bool) -> None:
+        self._main_only = enabled
+        if self._root is not None:
+            self.set_tree(self._root, self._current, self._board_size)
+
+    def fit_tree(self) -> None:
+        """Toggle overview without changing the current SGF selection."""
+        if self._scroll_animation_group:
+            self._scroll_animation_group.stop()
+        if self.transform().isIdentity():
+            self.fitInView(self.sceneRect(), QtCore.Qt.AspectRatioMode.KeepAspectRatio)
+            if self.transform().m11() <= 1:
+                return
+        self.resetTransform()
+        for item in self._scene.items():
+            if isinstance(item, _MoveItem) and item.selected:
+                self.centerOn(item)
+                break
+
     def set_tree(self, root: SgfNode, current: SgfNode, board_size: int) -> None:
         """Replace the drawing with the supplied SGF tree and selection."""
+        visible_path = _find_path(root, current)
         previous_current = self._current
         animate_selection = (
             previous_current is not None
             and previous_current is not current
             and self._motion_level != "off"
             and self.isVisible()
+            and (not self._main_only or all(
+                parent.children[0] is node for parent, node in zip(visible_path, visible_path[1:])
+            ))
         )
         self._path_animation_timer.stop()
         self._path_highlights.clear()
@@ -173,7 +197,7 @@ class GameTreeView(QtWidgets.QGraphicsView):
         self._current = current
         self._board_size = board_size
         self._scene.clear()
-        selected_path = _find_path(root, current)
+        selected_path = visible_path
         selected_path_ids = {id(node) for node in selected_path}
         diameter = max(24.0, self._font_size * 1.8)
         node_radius = max(12.0, self._font_size * 0.9)
@@ -181,45 +205,29 @@ class GameTreeView(QtWidgets.QGraphicsView):
         y_spacing = diameter + 32.0
         positions: dict[int, tuple[float, float]] = {}
         metadata: dict[int, tuple[int, int | None]] = {}
-        widths: dict[int, float] = {}
+        self.resetTransform()
+        # Each first child continues straight down. Allocate a new lane only
+        # after reaching the leaf of the preceding variation.
+        nodes = []
+        lane = 0
+        pending = [(root, 0, 0)]
+        while pending:
+            node, depth, number = pending.pop()
+            nodes.append(node)
+            positions[id(node)] = (lane * x_spacing, depth * y_spacing)
+            color = BLACK if node.values("B") else WHITE if node.values("W") else None
+            number += int(color is not None)
+            metadata[id(node)] = (number, color)
+            children = node.children[:1] if self._main_only else node.children
+            if not children:
+                lane += 1
+            pending.extend((child, depth + 1, number) for child in reversed(children))
 
-        def subtree_width(node: SgfNode) -> float:
-            key = id(node)
-            if key not in widths:
-                if len(node.children) <= 1:
-                    widths[key] = max(
-                        1.0,
-                        subtree_width(node.children[0]) if node.children else 1.0,
-                    )
-                else:
-                    widths[key] = sum(subtree_width(child) for child in node.children)
-                    widths[key] += 0.65 * (len(node.children) - 1)
-            return widths[key]
-
-        def place(node: SgfNode, x: float, depth: int, move_number: int) -> None:
-            key = id(node)
-            positions[key] = (x * x_spacing, depth * y_spacing)
-            black = node.values("B")
-            white = node.values("W")
-            color = BLACK if black else WHITE if white else None
-            number = move_number + (1 if color is not None else 0)
-            metadata[key] = (number, color)
-            if len(node.children) == 1:
-                place(node.children[0], x, depth + 1, number)
-            elif node.children:
-                total = subtree_width(node)
-                left = x - total / 2
-                for child in node.children:
-                    child_width = subtree_width(child)
-                    child_x = left + child_width / 2
-                    place(child, child_x, depth + 1, number)
-                    left += child_width + 0.65
-
-        place(root, 0.0, 0, 0)
-
-        for parent in _walk_nodes(root):
+        for parent in nodes:
             parent_x, parent_y = positions[id(parent)]
             for child in parent.children:
+                if id(child) not in positions:
+                    continue
                 child_x, child_y = positions[id(child)]
                 path = QtGui.QPainterPath(
                     QtCore.QPointF(parent_x, parent_y + node_radius)
@@ -246,7 +254,7 @@ class GameTreeView(QtWidgets.QGraphicsView):
                     active_path.setOpacity(0.0 if animate_selection else 0.92)
                     self._path_highlights.append(active_path)
 
-        for node in _walk_nodes(root):
+        for node in nodes:
             key = id(node)
             number, color = metadata[key]
             move_value = node.values("B") or node.values("W")

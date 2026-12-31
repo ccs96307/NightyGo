@@ -1,0 +1,46 @@
+--- a/cpp/kataeval/kataeval.cpp
++++ b/cpp/kataeval/kataeval.cpp
+@@ -172,10 +172,38 @@
+ KATAEVAL_EXPORT void kgeSetPolicyOptimism(float v) { gPolicyOptimism = v > 0.0f ? v : 0.0f; }
+
+-// A WebGPU command buffer keeps all intermediate activations until submission.
+-// Cap rows by geometry and scratch size on convolutional nets. Transformer
+-// attention and FFN shapes vary by block and available VRAM is not exposed:
+-// submit those rows one at a time, preserving every independent MCTS leaf.
++// The browser supplies an adapter ceiling before load. Default to one row
++// on unclassified adapters. Each playout still feeds back to MCTS immediately.
++static int transformerRows = 1;
++KATAEVAL_EXPORT void kgeSetTransformerRows(int rows) {
++  transformerRows = std::clamp(rows, 1, 4);
++}
+ static int gpuRowsPerEval(const ModelDesc& model, int n) {
+-  if(model.hasAnyTransformerBlocks()) return 1;
++  if(model.hasAnyTransformerBlocks()) {
++    // Flash attention has no square scratch. Bound linear dispatches (64
++    // lanes) including nested FFNs, Winograd input tiles and Q/K/V projections.
++    int64_t width = model.trunk.trunkNumChannels;
++    model.iterConvLayers([&](const ConvLayerDesc& c) {
++      width = std::max<int64_t>(width,std::max(c.inChannels,c.outChannels));
++    });
++    auto inspect = [&](auto& visit, const auto& blocks) -> void {
++      for(const auto& [kind, ptr] : blocks) {
++        if(kind == NESTED_BOTTLENECK_BLOCK_KIND)
++          visit(visit, static_cast<const NestedBottleneckResidualBlockDesc*>(ptr.get())->blocks);
++        if(kind == TRANSFORMER_ATTENTION_BLOCK_KIND) {
++          const auto& a = *static_cast<const TransformerAttentionDesc*>(ptr.get());
++          width = std::max<int64_t>(width, int64_t(a.numHeads)*std::max(a.qHeadDim,a.vHeadDim));
++        }
++        if(kind == TRANSFORMER_FFN_BLOCK_KIND)
++          width = std::max<int64_t>(width,static_cast<const TransformerFFNDesc*>(ptr.get())->ffnChannels);
++      }
++    };
++    inspect(inspect, model.trunk.blocks);
++    const int64_t span = width*n*n;
++    // Conservatively admit up to sixteen simultaneous full-width f32
++    // activations per row, capped at a combined 128 MiB of working space.
++    return static_cast<int>(std::max<int64_t>(1, std::min<int64_t>({
++      transformerRows, 65535LL*64/span, (128LL<<20)/(16*4*span)
++    })));
++  }
+   const int64_t area = int64_t(n)*n, tiles = int64_t((n+1)/2)*((n+1)/2);
+   int64_t maxItems = area, scratchBytes = 0;

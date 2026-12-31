@@ -1,0 +1,315 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -529,6 +529,15 @@
+   struct Slot { uint64_t bytes; uint32_t usage; wgpu::Buffer buf; bool inUse; };
+   std::vector<Slot> slots;
+-  void reset() { for(auto& s : slots) s.inUse = false; }
+-  wgpu::Buffer get(uint64_t bytes, wgpu::BufferUsage usage) {
++  // GPU-written activations can be overwritten after the block's residual
++  // add. CPU uploads and uniforms must survive until the queue is submitted.
++  std::vector<size_t> scratch;
++  void reset() { scratch.clear(); for(auto& s : slots) s.inUse = false; }
++  void rewind(size_t mark) {
++    while(scratch.size() > mark) {
++      slots[scratch.back()].inUse = false;
++      scratch.pop_back();
++    }
++  }
++  wgpu::Buffer get(uint64_t bytes, wgpu::BufferUsage usage, bool temporary = false) {
+     uint32_t u = (uint32_t)usage;
+     Slot* best = nullptr;
+@@ -537,4 +546,5 @@
+          && (best == nullptr || s.bytes < best->bytes))
+         best = &s;
++    if(temporary) scratch.push_back(best ? best - slots.data() : slots.size());
+     if(best != nullptr) { best->inUse = true; return best->buf; }
+     wgpu::BufferDescriptor d{}; d.size = bytes; d.usage = usage;
+@@ -565,5 +575,5 @@
+   wgpu::Buffer buf;
+   if(pooled && tlPool != nullptr) {
+-    buf = tlPool->get(bytes, usage);
++    buf = tlPool->get(bytes, usage, data == nullptr);
+   } else {
+     wgpu::BufferDescriptor d{}; d.size = bytes; d.usage = usage;
+@@ -1101,10 +1111,11 @@
+   // KATAGO_WEBGPU_NO_TILEDGEMM=1 forces the naive per-output kernels (A/B).
+   const bool useTiledGemm = kgeUseTiledGemm;
+-  // Register tiling (2x2 micro-tile/thread) on top of shared-memory tiling.
++  // Register tiling (4x4 micro-tile/thread) on top of shared-memory tiling.
+   const char* gemmKernel = kgeGemmKernel;
+   auto tgemmInto = [&](wgpu::Buffer in, wgpu::Buffer out, int inC, int outC, wgpu::Buffer W, bool wInMajor) {
+     TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw, wInMajor?1u:0u, 0u,0u,0u};
++    const int tile = strcmp(gemmKernel, "tiledGemmRT") == 0 ? 32 : 16;
+     rec.dispatch(gemmKernel, {wgMakeUniform(ctx,p), in, W, out},
+-                 (uint32_t)((outC+15)/16), (uint32_t)((hw+15)/16), (uint32_t)batchSize);
++                 (uint32_t)((outC+tile-1)/tile), (uint32_t)((hw+tile-1)/tile), (uint32_t)batchSize);
+   };
+   auto bnbuf = [&](const BatchNormLayerDesc& bn) {
+@@ -1154,5 +1165,5 @@
+       wgpu::Buffer M = wgMakeStorage(ctx, nullptr, (size_t)16*batchSize*outC*nTiles, false);
+       rec.dispatch("winogradInput",  {pbuf, in, V}, (uint32_t)(((size_t)batchSize*inC*nTiles+63)/64));
+-      rec.dispatch("winogradMatmul", {pbuf, wbufWino(cd,outC,inC), V, M}, (uint32_t)(((size_t)16*batchSize*outC*nTiles+63)/64));
++      rec.dispatch("winogradMatmul", {pbuf, wbufWino(cd,outC,inC), V, M}, (uint32_t)(((size_t)batchSize*outC*nTiles+63)/64), 16u);
+       rec.dispatch("winogradOutput", {pbuf, M, out}, (uint32_t)(((size_t)batchSize*outC*nTiles+63)/64));
+     } else {
+@@ -1202,5 +1213,5 @@
+     wgpu::Buffer out = wgMakeStorage(ctx, nullptr, (size_t)batchSize*outC*hw, true);
+     rec.dispatch("winogradInputBnAct", {pbuf, in, sb.first, sb.second, maskBuf, V}, (uint32_t)(((size_t)batchSize*inC*nTiles+63)/64));
+-    rec.dispatch("winogradMatmul", {pbuf, wbufWino(cd,outC,inC), V, M}, (uint32_t)(((size_t)16*batchSize*outC*nTiles+63)/64));
++    rec.dispatch("winogradMatmul", {pbuf, wbufWino(cd,outC,inC), V, M}, (uint32_t)(((size_t)batchSize*outC*nTiles+63)/64), 16u);
+     rec.dispatch("winogradOutput", {pbuf, M, out}, (uint32_t)(((size_t)batchSize*outC*nTiles+63)/64));
+     return out;
+@@ -1289,5 +1300,5 @@
+     FlashParamsHost p{(uint32_t)batchSize,(uint32_t)nH,(uint32_t)nKV,(uint32_t)qHD,(uint32_t)vHD,(uint32_t)hw,(uint32_t)kvGroup, scale};
+     wgpu::Buffer out = wgMakeStorage(ctx, nullptr, (size_t)batchSize*nH*vHD*hw, true);
+-    rec.dispatch("flashAttention", {wgMakeUniform(ctx,p), q, k, v, maskBuf, out}, (uint32_t)(((size_t)batchSize*nH*hw+63)/64));
++    rec.dispatch(qHD == 32 && vHD == 32 ? "flashAttention32" : "flashAttention", {wgMakeUniform(ctx,p), q, k, v, maskBuf, out}, (uint32_t)(((size_t)batchSize*nH*hw+63)/64));
+     return out;
+   };
+@@ -1322,4 +1333,5 @@
+     [&](const std::vector<std::pair<int,unique_ptr_void>>& blocks, wgpu::Buffer bx, int C) {
+     for(const auto& kindAndBlock : blocks) {
++      const auto mark = tlPool->scratch.size();
+       if(kindAndBlock.first == ORDINARY_BLOCK_KIND) {
+         const ResidualBlockDesc* b = (const ResidualBlockDesc*)kindAndBlock.second.get();
+@@ -1407,4 +1419,5 @@
+         addInPlace(bx, out, (size_t)batchSize*C*hw);
+       }
++      tlPool->rewind(mark);
+     }
+   };
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -430,6 +430,6 @@
+
+ // ===========================================================================
+-// tiledGemmRT: register-tiled GEMM — 8x8 workgroup, each thread computes a 2x2
+-// output micro-tile (16x16 tile/workgroup, cooperative 4-per-thread tile loads).
++// tiledGemmRT: register-tiled GEMM — 8x8 workgroup, each thread computes a 4x4
++// output micro-tile (32x32 tile/workgroup, cooperative 8-per-thread tile loads).
+ // More arithmetic per shared-memory load than tiledGemm; same math (byte-exact).
+ // ===========================================================================
+@@ -440,47 +440,52 @@
+ @group(0) @binding(3) var<storage, read_write> rtOut : array<STO>;
+
+-var<workgroup> rtAs : array<f32, 256>;   // [16 o][16 k]
+-var<workgroup> rtBs : array<f32, 256>;   // [16 k][16 xy]
+-
++// Store both shared tiles k-major. Adjacent lanes read adjacent board
++// points and output weights. Keep the scalar reduction order (even on tails).
++var<workgroup> rtAs : array<f32, 512>;
++var<workgroup> rtBs : array<f32, 512>;
+ @compute @workgroup_size(8, 8)
+ fn tiledGemmRT(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>) {
+   let n = wid.z;
+-  let oTile = wid.x * 16u;
+-  let xyTile = wid.y * 16u;
+-  let tid = lid.x * 8u + lid.y;            // 0..63
+-  var acc : array<f32, 4>;                 // [di*2 + dj]
+-  acc[0] = 0.0; acc[1] = 0.0; acc[2] = 0.0; acc[3] = 0.0;
+-  let nTiles = (rt.inC + 15u) / 16u;
+-  for (var t : u32 = 0u; t < nTiles; t = t + 1u) {
+-    // cooperative load: 64 threads x 4 = 256 elements per tile
+-    for (var r : u32 = 0u; r < 4u; r = r + 1u) {
+-      let e = tid + r * 64u;               // 0..255
+-      let er = e / 16u; let ec = e % 16u;
+-      // A[oTile+er, t*16+ec]
+-      let ao = oTile + er; let ak = t * 16u + ec;
+-      var av : f32 = 0.0;
+-      if (ao < rt.outC && ak < rt.inC) { if (rt.wInMajor != 0u) { av = f32(rtW[ak * rt.outC + ao]); } else { av = f32(rtW[ao * rt.inC + ak]); } }
+-      rtAs[er * 16u + ec] = av;
+-      // B[t*16+er, xyTile+ec]
+-      let bk = t * 16u + er; let bxy = xyTile + ec;
+-      var bv : f32 = 0.0;
+-      if (bk < rt.inC && bxy < rt.hw) { bv = f32(rtIn[(n * rt.inC + bk) * rt.hw + bxy]); }
+-      rtBs[er * 16u + ec] = bv;
++  let oTile = wid.x * 32u;
++  let xyTile = wid.y * 32u;
++  let tid = lid.y * 8u + lid.x;
++  var c0 = vec4f(0); var c1 = vec4f(0);
++  var c2 = vec4f(0); var c3 = vec4f(0);
++  for (var t = 0u; t < rt.inC; t += 16u) {
++    for (var e = tid; e < 512u; e += 64u) {
++      let k = t + e / 32u;
++      let col = e % 32u;
++      let o = oTile + col;
++      let xy = xyTile + col;
++      var a = 0.0;
++      var b = 0.0;
++      if (k < rt.inC && o < rt.outC) {
++        a = f32(rtW[select(o * rt.inC + k, k * rt.outC + o, rt.wInMajor != 0u)]);
++      }
++      if (k < rt.inC && xy < rt.hw) { b = f32(rtIn[(n * rt.inC + k) * rt.hw + xy]); }
++      rtAs[e] = a;
++      rtBs[e] = b;
+     }
+     workgroupBarrier();
+-    for (var kk : u32 = 0u; kk < 16u; kk = kk + 1u) {
+-      let a0 = rtAs[(lid.x * 2u) * 16u + kk];
+-      let a1 = rtAs[(lid.x * 2u + 1u) * 16u + kk];
+-      let b0 = rtBs[kk * 16u + lid.y * 2u];
+-      let b1 = rtBs[kk * 16u + lid.y * 2u + 1u];
+-      acc[0] = acc[0] + a0 * b0; acc[1] = acc[1] + a0 * b1;
+-      acc[2] = acc[2] + a1 * b0; acc[3] = acc[3] + a1 * b1;
++    for (var j = 0u; j < 512u; j += 32u) {
++      let ai = j + lid.y;
++      let bi = j + lid.x;
++      let b = vec4f(rtBs[bi], rtBs[bi+8u], rtBs[bi+16u], rtBs[bi+24u]);
++      c0 += rtAs[ai] * b;
++      c1 += rtAs[ai+8u] * b;
++      c2 += rtAs[ai+16u] * b;
++      c3 += rtAs[ai+24u] * b;
+     }
+     workgroupBarrier();
+   }
+-  for (var di : u32 = 0u; di < 2u; di = di + 1u) {
+-    for (var dj : u32 = 0u; dj < 2u; dj = dj + 1u) {
+-      let o = oTile + lid.x * 2u + di; let xy = xyTile + lid.y * 2u + dj;
+-      if (o < rt.outC && xy < rt.hw) { rtOut[(n * rt.outC + o) * rt.hw + xy] = STO(acc[di * 2u + dj]); }
++  for (var j = 0u; j < 4u; j++) {
++    let xy = xyTile + lid.x + j * 8u;
++    let o = oTile + lid.y;
++    if (xy < rt.hw) {
++      let index = (n * rt.outC + o) * rt.hw + xy;
++      if (o < rt.outC) { rtOut[index] = STO(c0[j]); }
++      if (o+8u < rt.outC) { rtOut[index+8u*rt.hw] = STO(c1[j]); }
++      if (o+16u < rt.outC) { rtOut[index+16u*rt.hw] = STO(c2[j]); }
++      if (o+24u < rt.outC) { rtOut[index+24u*rt.hw] = STO(c3[j]); }
+     }
+   }
+@@ -669,8 +674,8 @@
+
+ @compute @workgroup_size(64)
+-fn winogradMatmul(@builtin(global_invocation_id) gid : vec3<u32>) {
++fn winogradMatmul(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) grid : vec3<u32>) {
+   let nTiles = wgm.nTilesX * wgm.nTilesY;
+   let perComp = wgm.n * wgm.outC * nTiles;
+-  let idx = gid.x;
++  let idx = gid.x + gid.y * grid.x * 64u;
+   if (idx >= 16u * perComp) { return; }
+   let xi   = idx / perComp;
+@@ -947,4 +952,124 @@
+ @group(0) @binding(5) var<storage, read_write> faOut  : array<STO>;
+
++@compute @workgroup_size(64)
++fn flashAttention32(@builtin(global_invocation_id) gid : vec3<u32>) {
++  let idx = gid.x;
++  if (idx >= fa.n * fa.numHeads * fa.hw) { return; }
++  let qi = idx % fa.hw;
++  let h  = (idx / fa.hw) % fa.numHeads;
++  let n  = idx / (fa.hw * fa.numHeads);
++  let outBase = (n * fa.numHeads * fa.vHeadDim + h * fa.vHeadDim) * fa.hw + qi;
++  if (f32(faMask[n * fa.hw + qi]) == 0.0) {
++    for (var e : u32 = 0u; e < fa.vHeadDim; e = e + 1u) { faOut[outBase + e * fa.hw] = STO(0.0); }
++    return;
++  }
++  let kvh = h / fa.kvGroupSize;
++  let qBase = (n * fa.numHeads * fa.qHeadDim + h * fa.qHeadDim) * fa.hw + qi;
++  // Keep query and output entirely in registers on 32-wide heads.
++  // No score matrix; space is linear in batch size, not quadratic in board area.
++  let q0 = vec4f(f32(faQ[qBase + 0u*fa.hw]), f32(faQ[qBase + 1u*fa.hw]), f32(faQ[qBase + 2u*fa.hw]), f32(faQ[qBase + 3u*fa.hw]));
++  var a0 = vec4f(0);
++  let q1 = vec4f(f32(faQ[qBase + 4u*fa.hw]), f32(faQ[qBase + 5u*fa.hw]), f32(faQ[qBase + 6u*fa.hw]), f32(faQ[qBase + 7u*fa.hw]));
++  var a1 = vec4f(0);
++  let q2 = vec4f(f32(faQ[qBase + 8u*fa.hw]), f32(faQ[qBase + 9u*fa.hw]), f32(faQ[qBase + 10u*fa.hw]), f32(faQ[qBase + 11u*fa.hw]));
++  var a2 = vec4f(0);
++  let q3 = vec4f(f32(faQ[qBase + 12u*fa.hw]), f32(faQ[qBase + 13u*fa.hw]), f32(faQ[qBase + 14u*fa.hw]), f32(faQ[qBase + 15u*fa.hw]));
++  var a3 = vec4f(0);
++  let q4 = vec4f(f32(faQ[qBase + 16u*fa.hw]), f32(faQ[qBase + 17u*fa.hw]), f32(faQ[qBase + 18u*fa.hw]), f32(faQ[qBase + 19u*fa.hw]));
++  var a4 = vec4f(0);
++  let q5 = vec4f(f32(faQ[qBase + 20u*fa.hw]), f32(faQ[qBase + 21u*fa.hw]), f32(faQ[qBase + 22u*fa.hw]), f32(faQ[qBase + 23u*fa.hw]));
++  var a5 = vec4f(0);
++  let q6 = vec4f(f32(faQ[qBase + 24u*fa.hw]), f32(faQ[qBase + 25u*fa.hw]), f32(faQ[qBase + 26u*fa.hw]), f32(faQ[qBase + 27u*fa.hw]));
++  var a6 = vec4f(0);
++  let q7 = vec4f(f32(faQ[qBase + 28u*fa.hw]), f32(faQ[qBase + 29u*fa.hw]), f32(faQ[qBase + 30u*fa.hw]), f32(faQ[qBase + 31u*fa.hw]));
++  var a7 = vec4f(0);
++  var m : f32 = -3.0e38;
++  var l : f32 = 0.0;
++  for (var ki : u32 = 0u; ki < fa.hw; ki = ki + 1u) {
++    if (f32(faMask[n * fa.hw + ki]) == 0.0) { continue; }
++    let kBase = (n * fa.numKVHeads * fa.qHeadDim + kvh * fa.qHeadDim) * fa.hw + ki;
++    var s : f32 = 0.0;
++    s += q0.x * f32(faK[kBase + 0u*fa.hw]);
++    s += q0.y * f32(faK[kBase + 1u*fa.hw]);
++    s += q0.z * f32(faK[kBase + 2u*fa.hw]);
++    s += q0.w * f32(faK[kBase + 3u*fa.hw]);
++    s += q1.x * f32(faK[kBase + 4u*fa.hw]);
++    s += q1.y * f32(faK[kBase + 5u*fa.hw]);
++    s += q1.z * f32(faK[kBase + 6u*fa.hw]);
++    s += q1.w * f32(faK[kBase + 7u*fa.hw]);
++    s += q2.x * f32(faK[kBase + 8u*fa.hw]);
++    s += q2.y * f32(faK[kBase + 9u*fa.hw]);
++    s += q2.z * f32(faK[kBase + 10u*fa.hw]);
++    s += q2.w * f32(faK[kBase + 11u*fa.hw]);
++    s += q3.x * f32(faK[kBase + 12u*fa.hw]);
++    s += q3.y * f32(faK[kBase + 13u*fa.hw]);
++    s += q3.z * f32(faK[kBase + 14u*fa.hw]);
++    s += q3.w * f32(faK[kBase + 15u*fa.hw]);
++    s += q4.x * f32(faK[kBase + 16u*fa.hw]);
++    s += q4.y * f32(faK[kBase + 17u*fa.hw]);
++    s += q4.z * f32(faK[kBase + 18u*fa.hw]);
++    s += q4.w * f32(faK[kBase + 19u*fa.hw]);
++    s += q5.x * f32(faK[kBase + 20u*fa.hw]);
++    s += q5.y * f32(faK[kBase + 21u*fa.hw]);
++    s += q5.z * f32(faK[kBase + 22u*fa.hw]);
++    s += q5.w * f32(faK[kBase + 23u*fa.hw]);
++    s += q6.x * f32(faK[kBase + 24u*fa.hw]);
++    s += q6.y * f32(faK[kBase + 25u*fa.hw]);
++    s += q6.z * f32(faK[kBase + 26u*fa.hw]);
++    s += q6.w * f32(faK[kBase + 27u*fa.hw]);
++    s += q7.x * f32(faK[kBase + 28u*fa.hw]);
++    s += q7.y * f32(faK[kBase + 29u*fa.hw]);
++    s += q7.z * f32(faK[kBase + 30u*fa.hw]);
++    s += q7.w * f32(faK[kBase + 31u*fa.hw]);
++    s = s * fa.scale;
++    let newMax = max(m, s);
++    let corr = exp(m - newMax);
++    let p = exp(s - newMax);
++    l = l * corr + p;
++    let vBase = (n * fa.numKVHeads * fa.vHeadDim + kvh * fa.vHeadDim) * fa.hw + ki;
++    a0 = a0 * corr + p * vec4f(f32(faV[vBase + 0u*fa.hw]), f32(faV[vBase + 1u*fa.hw]), f32(faV[vBase + 2u*fa.hw]), f32(faV[vBase + 3u*fa.hw]));
++    a1 = a1 * corr + p * vec4f(f32(faV[vBase + 4u*fa.hw]), f32(faV[vBase + 5u*fa.hw]), f32(faV[vBase + 6u*fa.hw]), f32(faV[vBase + 7u*fa.hw]));
++    a2 = a2 * corr + p * vec4f(f32(faV[vBase + 8u*fa.hw]), f32(faV[vBase + 9u*fa.hw]), f32(faV[vBase + 10u*fa.hw]), f32(faV[vBase + 11u*fa.hw]));
++    a3 = a3 * corr + p * vec4f(f32(faV[vBase + 12u*fa.hw]), f32(faV[vBase + 13u*fa.hw]), f32(faV[vBase + 14u*fa.hw]), f32(faV[vBase + 15u*fa.hw]));
++    a4 = a4 * corr + p * vec4f(f32(faV[vBase + 16u*fa.hw]), f32(faV[vBase + 17u*fa.hw]), f32(faV[vBase + 18u*fa.hw]), f32(faV[vBase + 19u*fa.hw]));
++    a5 = a5 * corr + p * vec4f(f32(faV[vBase + 20u*fa.hw]), f32(faV[vBase + 21u*fa.hw]), f32(faV[vBase + 22u*fa.hw]), f32(faV[vBase + 23u*fa.hw]));
++    a6 = a6 * corr + p * vec4f(f32(faV[vBase + 24u*fa.hw]), f32(faV[vBase + 25u*fa.hw]), f32(faV[vBase + 26u*fa.hw]), f32(faV[vBase + 27u*fa.hw]));
++    a7 = a7 * corr + p * vec4f(f32(faV[vBase + 28u*fa.hw]), f32(faV[vBase + 29u*fa.hw]), f32(faV[vBase + 30u*fa.hw]), f32(faV[vBase + 31u*fa.hw]));
++    m = newMax;
++  }
++  let inv = 1.0 / l;
++  faOut[outBase + 0u*fa.hw] = STO(a0.x * inv);
++  faOut[outBase + 1u*fa.hw] = STO(a0.y * inv);
++  faOut[outBase + 2u*fa.hw] = STO(a0.z * inv);
++  faOut[outBase + 3u*fa.hw] = STO(a0.w * inv);
++  faOut[outBase + 4u*fa.hw] = STO(a1.x * inv);
++  faOut[outBase + 5u*fa.hw] = STO(a1.y * inv);
++  faOut[outBase + 6u*fa.hw] = STO(a1.z * inv);
++  faOut[outBase + 7u*fa.hw] = STO(a1.w * inv);
++  faOut[outBase + 8u*fa.hw] = STO(a2.x * inv);
++  faOut[outBase + 9u*fa.hw] = STO(a2.y * inv);
++  faOut[outBase + 10u*fa.hw] = STO(a2.z * inv);
++  faOut[outBase + 11u*fa.hw] = STO(a2.w * inv);
++  faOut[outBase + 12u*fa.hw] = STO(a3.x * inv);
++  faOut[outBase + 13u*fa.hw] = STO(a3.y * inv);
++  faOut[outBase + 14u*fa.hw] = STO(a3.z * inv);
++  faOut[outBase + 15u*fa.hw] = STO(a3.w * inv);
++  faOut[outBase + 16u*fa.hw] = STO(a4.x * inv);
++  faOut[outBase + 17u*fa.hw] = STO(a4.y * inv);
++  faOut[outBase + 18u*fa.hw] = STO(a4.z * inv);
++  faOut[outBase + 19u*fa.hw] = STO(a4.w * inv);
++  faOut[outBase + 20u*fa.hw] = STO(a5.x * inv);
++  faOut[outBase + 21u*fa.hw] = STO(a5.y * inv);
++  faOut[outBase + 22u*fa.hw] = STO(a5.z * inv);
++  faOut[outBase + 23u*fa.hw] = STO(a5.w * inv);
++  faOut[outBase + 24u*fa.hw] = STO(a6.x * inv);
++  faOut[outBase + 25u*fa.hw] = STO(a6.y * inv);
++  faOut[outBase + 26u*fa.hw] = STO(a6.z * inv);
++  faOut[outBase + 27u*fa.hw] = STO(a6.w * inv);
++  faOut[outBase + 28u*fa.hw] = STO(a7.x * inv);
++  faOut[outBase + 29u*fa.hw] = STO(a7.y * inv);
++  faOut[outBase + 30u*fa.hw] = STO(a7.z * inv);
++  faOut[outBase + 31u*fa.hw] = STO(a7.w * inv);
++}
+ @compute @workgroup_size(64)
+ fn flashAttention(@builtin(global_invocation_id) gid : vec3<u32>) {

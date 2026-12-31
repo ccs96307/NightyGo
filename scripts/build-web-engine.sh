@@ -21,7 +21,7 @@ source_file=cpp/kataeval/kataeval.cpp
 mkdir -p "$patch_dir/cpp/kataeval"
 git -C "$SOURCE_DIR" show "$KATAGO_REF:$source_file" > "$patch_dir/$source_file"
 known_revision=0
-for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch" "$ROOT/scripts/katago-browser-search-values.patch" "$ROOT/scripts/katago-browser-batch.patch"; do
+for patch in "$ROOT/scripts/katago-browser-eval.patch" "$ROOT/scripts/katago-browser-position.patch" "$ROOT/scripts/katago-browser-search.patch" "$ROOT/scripts/katago-browser-search-values.patch" "$ROOT/scripts/katago-browser-batch.patch" "$ROOT/scripts/katago-browser-rows.patch"; do
   if cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then known_revision=1; fi
   (cd "$patch_dir" && patch --batch --silent -p1 < "$patch")
 done
@@ -33,7 +33,7 @@ if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
   cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
 fi
 # Apply the GPU fixes and enable the upstream NN and search sources in one worker.
-for engine_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch" "$ROOT/scripts/katago-browser-single-worker.patch"; do
+for engine_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch" "$ROOT/scripts/katago-browser-single-worker.patch" "$ROOT/scripts/katago-browser-transformer.patch"; do
   if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
     git -C "$SOURCE_DIR" apply "$engine_patch"
   fi

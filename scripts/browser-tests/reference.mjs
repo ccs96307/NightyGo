@@ -57,11 +57,12 @@ try {
         const loaded = await request('load', {bytes:await network.arrayBuffer(), size:19});
         if (loaded.gpu !== gpu) throw Error('Reference test loaded the wrong backend');
         if (limitsOnly) return loaded.inferenceBatchLimit;
-        const results = [];
+        const results = [], frames = [];
         // Top-left origin, zero-based: Q4 and Q16 are column 15 on rows 15 and 3.
         for (const reply of [null, 15*19+15, 3*19+15]) {
           const sequence = reply === null ? moves : [...moves,{op:2,loc:reply}];
           const toPlay = reply === null ? 2 : 1;
+          frames.push({moves:sequence, toPlay});
           const result = await request('analyze', {moves:sequence, toPlay, komi:6.5, rules:'Chinese-OGS'});
           results.push([result.whiteWinrate, result.winrate, result.value[4]]);
           if (reply === null && gpu) {
@@ -70,6 +71,15 @@ try {
               throw Error(model+' changed policy/value outputs when batching 16 leaves: '+differences);
             }
           }
+        }
+        // Include a fourth (repeated) row to exercise the tail and check
+        // that the selected board's history did not leak into the batch.
+        const review = await request('reviewBatch', {
+          frames:[...frames, frames[0]], komi:6.5, rules:'Chinese-OGS',
+        });
+        if (review.length !== 4 || review.some(({whiteWinrate,rulesFallback},i) =>
+          rulesFallback || !(Math.abs(whiteWinrate-results[i%3][0]) < .0001))) {
+          throw Error(model+' review differed from single-position inference: '+JSON.stringify(review));
         }
         return results;
       } finally {

@@ -30,6 +30,43 @@ async function load({bytes, size}, onProgress = () => {}) {
   inferenceBatchLimit = moduleInstance._kgeInferenceBatchLimit();
   return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
 }
+function normalizeValue(vals) {
+  const maxLogit=Math.max(vals[0],vals[1],vals[2]);
+  const probs=[vals[0],vals[1],vals[2]].map(x=>Math.exp(x-maxLogit));
+  const probSum=probs.reduce((sum,x)=>sum+x,0);
+  vals[0]=probs[0]/probSum;vals[1]=probs[1]/probSum;vals[2]=probs[2]/probSum;
+}
+async function reviewBatch({frames, komi, rules = '', handicap = 0}) {
+  if (!Array.isArray(frames) || !frames.length || frames.length > 4) throw Error('Invalid review batch');
+  const words = frames.reduce((n, frame) => n + 2 + frame.moves.length * 2, 0);
+  const input = moduleInstance._malloc(words * 4);
+  const output = moduleInstance._malloc(frames.length * 5 * 4);
+  try {
+    const heap = moduleInstance.HEAP32;
+    let index = input >> 2;
+    for (const {moves, toPlay} of frames) {
+      heap[index++] = toPlay;
+      heap[index++] = moves.length;
+      for (const event of moves) {
+        heap[index++] = event.op ?? event.color;
+        heap[index++] = event.loc;
+      }
+    }
+    const ok = await moduleInstance.ccall('kgeEvalReview', 'number',
+      ['number','number','number','number','string','number','number'],
+      [input, words, frames.length, komi, rules, handicap, output], {async:true});
+    if (!ok) throw Error(moduleInstance.ccall('kgeError','string',[],[]));
+    return frames.map((_, i) => {
+      const start = (output >> 2) + i * 5;
+      const vals = Array.from(moduleInstance.HEAPF32.subarray(start, start+3));
+      normalizeValue(vals);
+      return {whiteWinrate:vals[0] + 0.5 * vals[2], rulesFallback:ok === 2 ? rules : ''};
+    });
+  } finally {
+    moduleInstance._free(output);
+    moduleInstance._free(input);
+  }
+}
 async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
   const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
   const hw = boardSize * boardSize;
@@ -39,10 +76,7 @@ async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
     if (!ok) throw new Error(moduleInstance.ccall('kgeError','string',[],[]));
     const vals = Array.from(moduleInstance.HEAPF32.subarray(value >> 2,(value >> 2)+5));
     // KataGo returns win/loss/no-result logits; normalize before exposing percentages.
-    const maxLogit=Math.max(vals[0],vals[1],vals[2]);
-    const probs=[vals[0],vals[1],vals[2]].map(x=>Math.exp(x-maxLogit));
-    const probSum=probs.reduce((sum,x)=>sum+x,0);
-    vals[0]=probs[0]/probSum;vals[1]=probs[1]/probSum;vals[2]=probs[2]/probSum;
+    normalizeValue(vals);
     const logits = Array.from(moduleInstance.HEAPF32.subarray(policy >> 2,(policy >> 2)+hw+1));
     const ownership = Array.from(moduleInstance.HEAPF32.subarray(owner >> 2,(owner >> 2)+hw));
     const best = logits.map((v,loc)=>({loc,score:v})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);
@@ -150,6 +184,7 @@ self.onmessage=({data})=>{
     try{
       let result;
       if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
+      else if(data.type==='reviewBatch')result=await reviewBatch(data);
       else if(data.type==='analyze')result=await evaluateMoves(data);
       else if(data.type==='analyzeCandidates')result=await analyzeCandidates(data, message => self.postMessage({requestId:data.requestId, ...message}), () => data.requestId <= lastStoppedAnalysis);
       else if(data.type==='search')result=await searchMoves(data, () => data.requestId <= lastStoppedAnalysis);

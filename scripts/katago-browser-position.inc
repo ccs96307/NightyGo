@@ -132,3 +132,51 @@ extern "C" KATAEVAL_EXPORT int kgeSetPosition(const int* locations, const int* o
 }
 
 #include "nightygo-search.inc"
+
+// Review independent records without changing the live MCTS root. Per frame:
+// [player, event count, op, value, ...]. A bare stone map loses ko, setup,
+// recent move features and the rules under which captures were played.
+extern "C" KATAEVAL_EXPORT int kgeEvalReview(const int* data, int length, int count, double komi,
+                                              const char* ruleText, int handicap, float* values) {
+  try {
+    if(!gHandle || !data || !values || count < 1 || count > 4 || !std::isfinite(komi) ||
+       handicap < 0 || handicap > gXLen*gYLen)
+      throw std::runtime_error("Invalid review batch");
+    Rules rules = Rules::getTrompTaylorish();
+    rules.multiStoneSuicideLegal = false;
+    rules.komi = static_cast<float>(komi);
+    bool fallback = ruleText && ruleText[0] && !Rules::tryParseRulesWithoutKomi(ruleText, rules, rules.komi);
+    std::vector<RecordPosition> positions;
+    positions.reserve(count);
+    std::vector<const Board*> boards;
+    std::vector<const BoardHistory*> histories;
+    std::vector<Player> players;
+    int cursor = 0;
+    for(int i = 0; i < count; ++i) {
+      if(length - cursor < 2) throw std::runtime_error("Incomplete review frame");
+      const int pla = data[cursor++], size = data[cursor++];
+      if(size < 0 || size > (length-cursor)/2) throw std::runtime_error("Invalid review event count");
+      auto& pos = positions.emplace_back(rules, handicap);
+      for(int j = 0; j < size; j++, cursor+=2) pos.events.emplace_back(data[cursor],data[cursor+1]);
+      replayRecord(pos, pos.events);
+      recordPlayer(pos, pla);
+      boards.push_back(&pos.board);
+      histories.push_back(&pos.history);
+      players.push_back(pla);
+    }
+    std::vector<float> policy(count * (gXLen*gYLen+1));
+    evalBatch(boards, histories, players, policy.data(), values);
+    // Match kgeEvalSeq's terminal override, including jigo.
+    for(int i = 0; i < count; ++i) {
+      const auto& hist = *histories[i];
+      if(!hist.isGameFinished) continue;
+      values[i*5] = hist.winner == P_WHITE ? 0 : -1000;
+      values[i*5+1] = hist.winner == P_BLACK ? 0 : -1000;
+      values[i*5+2] = hist.winner == C_EMPTY ? 0 : -1000;
+    }
+    return fallback ? 2 : 1;
+  } catch(const std::exception& e) {
+    gErr = e.what();
+    return 0;
+  }
+}

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtNetwork, QtWidgets
 
+from nightygo.ai_profile import AiProfile, TIME_OPTIONS_MS, VISIT_OPTIONS
 from nightygo.i18n import translate
 
 logger = logging.getLogger(__name__)
@@ -323,6 +324,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
     """Browse official KataGo networks, get a memory fit hint, and install one."""
 
     modelSelected = QtCore.Signal(str)
+    profileChanged = QtCore.Signal()
 
     def __init__(self, settings: QtCore.QSettings, parent=None) -> None:
         super().__init__(parent)
@@ -489,6 +491,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         layout.addLayout(steps)
         layout.addLayout(hardware_row)
         layout.addWidget(self._engine_label)
+        layout.addWidget(self._build_profile_editor())
         layout.addWidget(self._engine_button)
         layout.addWidget(self._search)
         layout.addWidget(self._models, 1)
@@ -533,6 +536,101 @@ class ModelCenterDialog(QtWidgets.QDialog):
 
     def _t(self, source: str, **values) -> str:
         return translate(source, self._language, **values)
+
+    def _build_profile_editor(self) -> QtWidgets.QGroupBox:
+        editor = QtWidgets.QGroupBox(self._t("AI search profile"), self)
+        self._search_visits = QtWidgets.QComboBox(editor)
+        self._search_time = QtWidgets.QComboBox(editor)
+        for visits, preset in zip(VISIT_OPTIONS, ("Fast", "Balanced", "Deep")):
+            self._search_visits.addItem(
+                self._t("{visits} visits · {preset}", visits=visits, preset=self._t(preset)), visits
+            )
+        for time_ms in TIME_OPTIONS_MS:
+            self._search_time.addItem(self._t("{seconds} seconds", seconds=time_ms // 1000), time_ms)
+        self._display_profile(AiProfile.from_settings(self._settings))
+        options = QtWidgets.QHBoxLayout()
+        for label, combo in (("Search budget", self._search_visits), ("Search time limit", self._search_time)):
+            field = QtWidgets.QHBoxLayout()
+            title = QtWidgets.QLabel(self._t(label), editor)
+            title.setBuddy(combo)
+            field.addWidget(title)
+            field.addWidget(combo, 1)
+            options.addLayout(field, 1)
+        actions = QtWidgets.QHBoxLayout()
+        for title, callback in (
+            ("Apply profile", self._apply_profile),
+            ("Import JSON…", self._import_profile),
+            ("Apply and export JSON…", self._export_profile),
+        ):
+            button = QtWidgets.QPushButton(self._t(title), editor)
+            button.clicked.connect(callback)
+            actions.addWidget(button)
+        self._responsive_layouts += (options, actions)
+        self._profile_status = QtWidgets.QLabel(editor)
+        self._profile_status.setWordWrap(True)
+        self._profile_status.hide()
+        for combo in (self._search_visits, self._search_time):
+            combo.currentIndexChanged.connect(self._profile_status.hide)
+        layout = QtWidgets.QVBoxLayout(editor)
+        layout.addLayout(options)
+        layout.addLayout(actions)
+        layout.addWidget(self._profile_status)
+        return editor
+
+    def _display_profile(self, profile: AiProfile) -> None:
+        self._search_visits.setCurrentIndex(self._search_visits.findData(profile.search_visits))
+        self._search_time.setCurrentIndex(self._search_time.findData(profile.max_search_time_ms))
+
+    def _current_profile(self) -> AiProfile:
+        return AiProfile(self._search_visits.currentData(), self._search_time.currentData())
+
+    def _profile_message(self, source: str) -> None:
+        self._profile_status.setText(self._t(source))
+        self._profile_status.setVisible(True)
+
+    def _apply_profile(self) -> bool:
+        profile = self._current_profile()
+        changed = profile != AiProfile.from_settings(self._settings)
+        try:
+            profile.save(self._settings)
+        except OSError:
+            self._profile_message("Could not save the AI profile.")
+            return False
+        self._profile_message("AI profile applied.")
+        if changed:
+            self.profileChanged.emit()
+        return True
+
+    def _import_profile(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, self._t("Import JSON…"), "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            profile = AiProfile.read(Path(path))
+        except ValueError as error:
+            self._profile_message(str(error))
+            return
+        except OSError:
+            self._profile_message("Could not open the AI profile.")
+            return
+        self._display_profile(profile)
+        self._apply_profile()
+
+    def _export_profile(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, self._t("Apply and export JSON…"), "nightygo-ai-profile.json", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            self._current_profile().write(Path(path))
+        except OSError:
+            self._profile_message("Could not save the AI profile.")
+            return
+        if self._apply_profile():
+            self._profile_message("AI profile applied and exported.")
 
     def _refresh_hardware(self) -> None:
         self._profile = HardwareProfile.detect()
@@ -921,6 +1019,9 @@ class ModelCenterDialog(QtWidgets.QDialog):
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             self._engine_setup_failed(str(error))
             return
+        if not self._apply_profile():
+            self._set_busy(False)
+            return
         self._settings.setValue("engine_program", str(executable))
         self._settings.setValue("engine_model", str(model_path))
         self._settings.setValue("engine_config", str(config))
@@ -1134,6 +1235,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
             if executable.is_file():
                 self._finish_ai_setup(executable, path)
                 return
+        if not self._apply_profile():
+            return
         self._settings.setValue("engine_model", str(path))
         self._settings.sync()
         self._populate_catalog()

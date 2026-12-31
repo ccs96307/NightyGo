@@ -18,6 +18,19 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("Show board FPS", "Show board FPS", "顯示棋盤幀率", "显示棋盘帧率", "盤面の FPS を表示", "바둑판 FPS 표시"),
+    ("Visual preset", "Visual preset", "外觀預設組合", "外观预设组合", "外観プリセット", "화면 프리셋"),
+    ("Material strength", "Material strength", "材質強度", "材质强度", "質感の強さ", "질감 강도"),
+    ("Performance", "Performance", "效能", "性能", "パフォーマンス", "성능"),
+    ("Downloading the official KataGo engine… {percent}%", "Downloading the official KataGo engine… {percent}%", "下載官方 KataGo 引擎中… {percent}%", "正在下载官方 KataGo 引擎… {percent}%", "公式 KataGo エンジンをダウンロード中… {percent}%", "공식 KataGo 엔진 다운로드 중… {percent}%"),
+    ("High contrast", "High contrast", "高對比", "高对比度", "ハイコントラスト", "고대비"),
+    ("Custom", "Custom", "自訂", "自定义", "カスタム", "사용자 지정"),
+    ("Quiet wood", "Quiet wood", "靜謐木紋", "静谧木纹", "静かな木目", "고요한 나뭇결"),
+    ("Moonlit study", "Moonlit study", "月夜研棋", "月夜研棋", "月夜の研究", "달빛 연구"),
+    ("Aurora night", "Aurora night", "極光之夜", "极光之夜", "オーロラの夜", "오로라의 밤"),
+    ("Play layout", "Play layout", "對弈配置", "对弈布局", "対局レイアウト", "대국 화면"),
+    ("Review layout", "Review layout", "覆盤配置", "复盘布局", "検討レイアウト", "복기 화면"),
+    ("Study layout", "Study layout", "研棋配置", "研棋布局", "研究レイアウト", "연구 화면"),
     ("Nodes: {nodes} · Variations: {branches}", "Nodes: {nodes} · Variations: {branches}", "{nodes} 個節點 · {branches} 條變化", "{nodes} 个节点 · {branches} 条变化", "{nodes} ノード · {branches} 分岐", "노드 {nodes}개 · 분기 {branches}개"),
     ("Even score", "Even score", "平手", "平局", "持碁", "무승부"),
     ("{side} leads by {diff:g} pts", "{side} leads by {diff:g} pts", "{side}領先 {diff:g} 目", "{side}领先 {diff:g} 目", "{side}が {diff:g} 目リード", "{side} {diff:g}집 우세"),
@@ -396,6 +409,8 @@ def retranslate_widget_tree(root, language: str) -> None:
     widgets = [root, *root.findChildren(QtWidgets.QWidget)]
     for widget in widgets:
         for property_name in ("windowTitle", "text", "placeholderText", "toolTip", "accessibleName"):
+            if property_name == "text" and isinstance(widget, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
+                continue  # User-entered search terms and numeric values are not interface labels.
             getter = getattr(widget, property_name, None)
             setter = getattr(widget, f"set{property_name[0].upper()}{property_name[1:]}", None)
             if getter is None or setter is None:

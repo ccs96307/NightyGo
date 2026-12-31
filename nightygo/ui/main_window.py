@@ -570,6 +570,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._language_button.setToolTip(self._t("Language"))
         self._brand_caption.setText(self._t("Go · Study Studio"))
         self._refresh_profile_summary()
+        if self._pv:
+            self._draw_preview()
         self._refresh_game_details()
         if self._library_list.count() == 0:
             self._library_empty.setText(
@@ -1716,7 +1718,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_dock.setVisible(preset == "review")
         self._library_dock.setVisible(preset == "study")
         self._controls_dock.show()
-        self.statusBar().showMessage(self._t("{name} layout", name=preset.title()), 2500)
+        focus_panel = {"play": self._tree_dock, "review": self._analysis_dock, "study": self._library_dock}[preset]
+        if not focus_panel.isFloating():
+            focus_panel.raise_()
+        self.statusBar().showMessage(self._t(f"{preset.title()} layout"), 2500)
 
     def _play_selected_candidate(self, *_args) -> None:
         item = self._candidate_list.currentItem()

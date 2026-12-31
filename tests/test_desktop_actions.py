@@ -107,6 +107,17 @@ class DesktopActions(TestCase):
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
 
+    def test_language_switch_keeps_entered_search_and_translates_layout_actions(self):
+        w = self.window
+        w._library_search.setText("Black")
+        for code in ("ja", "zh_CN", "ko", "zh_TW", "en"):
+            w._set_language(code)
+            self.assertEqual(w._library_search.text(), "Black")
+            if code != "en":
+                for name in ("Play layout", "Review layout", "Study layout",
+                             "Visual preset", "High contrast", "Performance"):
+                    self.assertNotEqual(w._t(name), name)
+
     def test_area_lead_and_game_tree_counts(self):
         w = self.window
         w._set_language("en")

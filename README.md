@@ -21,22 +21,36 @@ uv run --locked python -m nightygo
 Application logs include timestamps, severity levels, and module names. Set
 `NIGHTYGO_LOG_LEVEL=DEBUG` before launch to enable diagnostic details.
 
+## Desktop and browser workflow
+
+[Desktop feature map and eight-move benchmark (繁體中文)](docs/desktop-parity.zh-TW.md)
+
+Use **Settings → AI Studio** to exchange a web-compatible JSON search profile.
+The desktop uses local KataGo rather than WebGPU. Profiles do not contain
+weights or machine-specific paths. Startup can preload the last model without
+starting analysis. **AI move** and each review position use bounded searches;
+live analysis keeps deepening and follows play until stopped.
+
+Click a suggested point to preview its continuation without modifying the SGF.
+The AI panel reports the moving side's win rate, lead, visits and point loss.
+**File → Save to library** stores a copy; **Send mail** opens a draft and does
+not send anything automatically. Use **Ctrl+Alt+Z** to undo a tree edit.
+
 ## Features
 
-- Play and pass on a 19×19 board, with captures, suicide prevention, and simple ko.
+- Play on 9×9, 13×13 and 19×19 boards. Set komi, rule presets and 2–9 handicap stones before play.
 - Preview a translucent stone before placing it and choose recorded Go stones or three cat voices with size-dependent capture sounds.
 - Choose wood, starfield, night-sky or cream boards and traditional, starfield, moonstone or cat-eared stones.
 - Undo moves and click any node in the game tree to jump to that position or browse variations.
 - Switch between games in SGF collections and save the full collection with its annotations and variations.
 - Edit game metadata, comments, main lines and variations, plus triangle, square, circle, cross, label, line and arrow markup.
 - Search recent records by players, event, result and custom tags; unsaved games receive recovery snapshots.
-- Configure the KataGo engine and model together in **Settings → AI Model Center**. It recommends model tiers from available RAM / NVIDIA VRAM, installs a compatible official OpenCL engine on 64-bit Linux and Windows, and downloads/selects network models.
-- Click a KataGo candidate on the board or in the list to replay its continuation. Review a full main line with a win-rate graph. Toggle rule territory and life-and-death estimates separately.
+- Configure the KataGo engine and model together in **Settings → AI Studio**. It recommends model tiers from available RAM / NVIDIA VRAM, installs a compatible official OpenCL engine on 64-bit Linux and Windows, and downloads/selects network models.
+- Click a KataGo candidate on the board or in the list to replay its continuation. Review the selected variation with a seekable White win-rate graph. Toggle rule territory and life-and-death estimates separately.
 - Preview the Qt Quick board from **View → QML workspace preview**; choose a dark, warm-light or orange-and-cream Mimi theme, font size and motion level (off / subtle / full) in Settings. Move placement, capture, preview and tree navigation use short, low-distraction transitions.
 
 Use **File → Open SGF** to load a record and **File → Save SGF** to save it.
-AI setup is managed in AI Model Center. Select a network and choose **Download
-engine and configure selected AI** to install the official engine and fetch/select
+AI setup is managed in AI Studio. Select a network and choose **Set up AI automatically** to install the official engine and fetch/select
 the network in one workflow. Existing engine binaries and advanced launch
 arguments are also managed there. Models and managed engines are stored under
 the application data directory. Automatic engine installation currently targets

@@ -371,6 +371,13 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._engine_setup_pending = False
         self._expected_bytes = 0
         self._download_bytes_written = 0
+        self._download_header = b""
+        self._busy = False
+        self._stage = -1
+        self._stage_frame = 0
+        self._stage_timer = QtCore.QTimer(self)
+        self._stage_timer.setInterval(120)
+        self._stage_timer.timeout.connect(self._animate_stage)
         self._selected: ModelRecord | None = None
         self._catalog: list[ModelRecord] = []
         self._local_models: dict[Path, ModelRecord] = {}
@@ -394,6 +401,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             step = QtWidgets.QLabel(f"{number}  {self._t(label)}", self)
             step.setObjectName("aiSetupStep")
             step.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            step.setWordWrap(True)
             step.setMinimumHeight(42)
             steps.addWidget(step, 1)
             self._step_labels.append(step)
@@ -445,6 +453,17 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._progress = QtWidgets.QProgressBar(self)
         self._progress.setRange(0, 100)
         self._progress.setValue(0)
+        self._progress.hide()
+        self._stage_labels = []
+        self._stage_titles = tuple(self._t(label) for label in ("Connect", "Download", "Install"))
+        transfer_steps = QtWidgets.QHBoxLayout()
+        for title in self._stage_titles:
+            label = QtWidgets.QLabel(title, self)
+            label.setObjectName("aiSetupStep")
+            label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            label.hide()
+            transfer_steps.addWidget(label, 1)
+            self._stage_labels.append(label)
         self._engine_label = QtWidgets.QLabel(self)
         self._engine_label.setObjectName("aiEngineStatus")
         self._engine_label.setWordWrap(True)
@@ -490,6 +509,10 @@ class ModelCenterDialog(QtWidgets.QDialog):
         actions.addWidget(self._download_only_button)
         actions.addWidget(self._cancel_button)
         self._responsive_layouts = (hardware_row, folder_row, advanced_layout, actions)
+        self._transfer_controls = (
+            self._search, self._models, self._import_model_button, refresh_hardware, folder_button,
+            self._engine_browse, self._engine_arguments,
+        )
 
         license_link = QtWidgets.QLabel(
             f'{self._t("Network models and licenses:")} <a href="{LICENSE_URL}">KataGo Neural Network License</a>'
@@ -514,12 +537,14 @@ class ModelCenterDialog(QtWidgets.QDialog):
         layout.addLayout(steps)
         layout.addLayout(hardware_row)
         layout.addWidget(self._engine_label)
-        layout.addWidget(self._build_profile_editor())
+        self._profile_editor = self._build_profile_editor()
+        layout.addWidget(self._profile_editor)
         layout.addWidget(self._engine_button)
         layout.addLayout(model_tools)
         layout.addWidget(self._models, 1)
         layout.addWidget(self._details)
         layout.addLayout(folder_row)
+        layout.addLayout(transfer_steps)
         layout.addWidget(self._progress)
         layout.addWidget(self._status)
         layout.addLayout(actions)
@@ -528,6 +553,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         layout.addWidget(license_link)
         layout.addWidget(note)
         scroll = QtWidgets.QScrollArea(self)
+        self._scroll = scroll
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
@@ -545,13 +571,20 @@ class ModelCenterDialog(QtWidgets.QDialog):
             return
         font_size = QtWidgets.QApplication.font().pointSize()
         compact = self.width() < 900 or font_size >= 18
-        direction = (
-            QtWidgets.QBoxLayout.Direction.TopToBottom
-            if compact
-            else QtWidgets.QBoxLayout.Direction.LeftToRight
-        )
         for layout in self._responsive_layouts:
-            layout.setDirection(direction)
+            # Measure translated labels (including the profile group box padding)
+            # before deciding whether to stack a row.
+            min_width = sum(layout.itemAt(i).minimumSize().width() for i in range(layout.count()))
+            min_width += max(0, layout.spacing()) * (layout.count() - 1)
+            profile_row = layout.parentWidget() is self._profile_editor
+            stack = min_width > self.width() - (116 if profile_row else 76)
+            if compact and not profile_row:
+                stack = True
+            layout.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if stack
+                                else QtWidgets.QBoxLayout.Direction.LeftToRight)
+        self._profile_editor.layout().invalidate()
+        self._profile_editor.updateGeometry()
+        self._scroll.widget().layout().invalidate()
         available_width = max(620, self.width() - (74 if compact else 56))
         self._models.setColumnWidth(0, int(available_width * (0.43 if compact else 0.39)))
         self._models.setColumnWidth(1, int(available_width * 0.16))
@@ -719,13 +752,15 @@ class ModelCenterDialog(QtWidgets.QDialog):
                 )
                 self._catalog = records
                 self._populate_catalog()
-                self._status.setText(self._t("Official catalogue updated: {count} models.", count=len(records)))
-            else:
+                if not self._busy:
+                    self._status.setText(self._t("Official catalogue updated: {count} models.", count=len(records)))
+            elif not self._busy:
                 self._status.setText(self._t("The official catalogue format changed; keeping the previous list."))
         else:
             if reply.error() != QtNetwork.QNetworkReply.NetworkError.OperationCanceledError:
                 logger.warning("KataGo model catalogue unavailable: %s", reply.errorString())
-                self._status.setText(self._t("Could not reach the catalogue; showing the last cached list."))
+                if not self._busy:
+                    self._status.setText(self._t("Could not reach the catalogue; showing the last cached list."))
         reply.deleteLater()
 
     def _load_cached_catalog(self) -> None:
@@ -788,7 +823,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._status.setText(self._t("Local model added by path. Keep the file in place."))
 
     def _populate_catalog(self, *_args, prefer: Path | None = None) -> None:
-        if not hasattr(self, "_models"):
+        if not hasattr(self, "_models") or self._busy:
             return
         query = self._search.text().casefold().strip()
         recommended = recommend_tier(self._profile)
@@ -994,6 +1029,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             request.setAttribute(QtNetwork.QNetworkRequest.Attribute.RedirectPolicyAttribute,
                                  QtNetwork.QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
             self._engine_archive_reply = self._manager.get(request)
+            self._set_stage(1)
             self._engine_archive_reply.readyRead.connect(self._write_engine_chunk)
             self._engine_archive_reply.downloadProgress.connect(self._engine_download_progress)
             self._engine_archive_reply.finished.connect(self._engine_archive_finished)
@@ -1021,9 +1057,12 @@ class ModelCenterDialog(QtWidgets.QDialog):
                 self._engine_bytes_written += written
 
     def _engine_download_progress(self, received: int, total: int) -> None:
-        if total:
-            self._progress.setValue(min(100, int(received * 100 / total)))
-            self._status.setText(self._t("Downloading the official KataGo engine… {percent}%", percent=int(received * 100 / total)))
+        denominator = total if total > 0 else self._engine_expected_bytes
+        if denominator > 0:
+            percent = min(100, int(received * 100 / denominator))
+            self._progress.setRange(0, 100)
+            self._progress.setValue(percent)
+            self._status.setText(self._t("Downloading the official KataGo engine… {percent}%", percent=percent))
 
     def _engine_archive_finished(self) -> None:
         reply = self._engine_archive_reply
@@ -1046,6 +1085,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._engine_setup_failed(error_text)
             return
         self._engine_save_file = None
+        self._set_stage(2)
         try:
             if self._engine_expected_digest.startswith("sha256:"):
                 digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
@@ -1105,7 +1145,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self._settings.setValue("engine_arguments", self._engine_arguments.text().strip() or "gtp")
         self._settings.sync()
         self._engine_setup_pending = False
-        self._set_busy(False)
+        self._set_busy(False, completed=self._stage >= 0)
         self._refresh_engine_status()
         self._populate_catalog()
         self._status.setText(self._t("AI setup complete. Starting analysis…"))
@@ -1170,7 +1210,12 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._populate_catalog()
             return
         self._download_use_when_done = use_when_done
-        self._download_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self._download_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self._set_busy(False)
+            self._status.setText(self._t("Could not create model file: {error}", error=error))
+            return
         request = QtNetwork.QNetworkRequest(QtCore.QUrl(self._selected.download_url))
         request.setHeader(QtNetwork.QNetworkRequest.KnownHeaders.UserAgentHeader, "NightyGo Model Center")
         request.setTransferTimeout(45_000)
@@ -1195,7 +1240,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             return
         raw_size = bytes(reply.rawHeader("Content-Length"))
         try:
-            self._expected_bytes = int(raw_size)
+            self._expected_bytes = max(0, int(raw_size))
         except ValueError:
             self._expected_bytes = 0
         storage = QtCore.QStorageInfo(str(self._download_dir))
@@ -1213,7 +1258,10 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._set_busy(False)
             reply.deleteLater()
             return
-        self._progress.setValue(0)
+        self._set_stage(1)
+        if self._expected_bytes:
+            self._progress.setRange(0, 100)
+            self._progress.setValue(0)
         request = QtNetwork.QNetworkRequest(QtCore.QUrl(self._selected.download_url))
         request.setHeader(QtNetwork.QNetworkRequest.KnownHeaders.UserAgentHeader, "NightyGo Model Center")
         request.setTransferTimeout(60_000)
@@ -1223,6 +1271,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
         )
         self._download_reply = self._manager.get(request)
         self._download_bytes_written = 0
+        self._download_header = b""
         self._download_reply.readyRead.connect(self._write_download_chunk)
         self._download_reply.downloadProgress.connect(self._download_progress)
         self._download_reply.finished.connect(self._download_finished)
@@ -1234,6 +1283,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
             return
         chunk = bytes(self._download_reply.readAll())
         if chunk:
+            if len(self._download_header) < 3:
+                self._download_header += chunk[:3 - len(self._download_header)]
             written = self._save_file.write(chunk)
             if written != len(chunk):
                 self._status.setText(self._t("Write failed: {error}", error=self._save_file.errorString()))
@@ -1242,8 +1293,9 @@ class ModelCenterDialog(QtWidgets.QDialog):
                 self._download_bytes_written += written
 
     def _download_progress(self, received: int, total: int) -> None:
-        denominator = total or self._expected_bytes
+        denominator = total if total > 0 else self._expected_bytes
         if denominator > 0:
+            self._progress.setRange(0, 100)
             self._progress.setValue(min(100, int(received * 100 / denominator)))
             self._status.setText(self._t("Downloaded {received:.1f} / {total:.1f} MiB", received=received / 1024**2, total=denominator / 1024**2))
         else:
@@ -1255,6 +1307,8 @@ class ModelCenterDialog(QtWidgets.QDialog):
             return
         if reply.isOpen() and reply.error() == QtNetwork.QNetworkReply.NetworkError.NoError:
             self._write_download_chunk()
+            if self._download_reply is None:
+                return  # A failed write may have caused a synchronous abort.
         self._download_reply = None
         error = reply.error()
         error_text = reply.errorString()
@@ -1274,6 +1328,14 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._set_busy(False)
             self._status.setText(self._t("Download size mismatch ({received} / {expected} bytes); file was not installed.", received=received, expected=self._expected_bytes))
             return
+        if self._download_header != b"\x1f\x8b\x08":
+            if self._save_file:
+                self._save_file.cancelWriting()
+            self._save_file = None
+            self._set_busy(False)
+            self._status.setText(self._t("The download is not a gzip model. Nothing was installed."))
+            return
+        self._set_stage(2)
         if self._save_file is None or not self._save_file.commit():
             reason = self._save_file.errorString() if self._save_file else "Unknown write error"
             if self._save_file:
@@ -1282,12 +1344,11 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._set_busy(False)
             self._status.setText(self._t("Could not save the model file: {error}", error=reason))
             return
-        path = self._download_dir / self._selected.filename
+        path = Path(self._save_file.fileName())
         self._save_file = None
-        self._set_busy(False)
-        self._status.setText(self._t("Model download complete: {path}", path=path))
         self._scan_local_models()
-        self._populate_catalog()
+        self._set_busy(False, completed=True)
+        self._status.setText(self._t("Model download complete: {path}", path=path))
         if self._download_use_when_done:
             self._use_model(path)
         elif self._models.currentItem():
@@ -1307,11 +1368,49 @@ class ModelCenterDialog(QtWidgets.QDialog):
         elif self._probe_reply is None:
             self._set_busy(False)
 
-    def _set_busy(self, busy: bool) -> None:
-        self._download_button.setEnabled(not busy)
-        self._download_only_button.setEnabled(not busy)
+    def _animate_stage(self) -> None:
+        if 0 <= self._stage < len(self._stage_titles):
+            frames = "◴◷◶◵"
+            marker = frames[self._stage_frame % len(frames)]
+            self._stage_frame += 1
+            self._stage_labels[self._stage].setText(f"{marker}  {self._stage_titles[self._stage]}")
+
+    def _set_stage(self, stage: int) -> None:
+        """Use byte progress only for the streaming phase, not connection or commit."""
+        self._stage = stage
+        running = 0 <= stage < len(self._stage_labels)
+        if running:
+            self._stage_timer.start()
+            self._progress.setRange(0, 0)
+        else:
+            self._stage_timer.stop()
+            self._progress.setRange(0, 100)
+            self._progress.setValue(100 if stage >= 0 else 0)
+        self._progress.setVisible(stage >= 0)
+        for index, (label, title) in enumerate(zip(self._stage_labels, self._stage_titles)):
+            label.setVisible(stage >= 0)
+            label.setText(f"{'✓' if index < stage else '○'}  {title}")
+            label.setProperty("complete", index < stage)
+            label.style().unpolish(label)
+            label.style().polish(label)
+        self._animate_stage()
+
+    def _set_busy(self, busy: bool, *, completed: bool = False) -> None:
+        self._busy = busy
+        for control in self._transfer_controls:
+            control.setEnabled(not busy)
+        self._download_button.setEnabled(not busy and bool(self._selected))
+        self._download_only_button.setEnabled(not busy and bool(self._selected and self._selected.download_url))
         self._cancel_button.setEnabled(busy)
-        self._engine_button.setEnabled(not busy)
+        self._engine_button.setEnabled(not busy and bool(self._selected))
+        if busy:
+            self._set_stage(0)
+            self._scroll.ensureWidgetVisible(self._progress)
+        else:
+            if not completed:
+                self._engine_setup_pending = False
+            self._set_stage(len(self._stage_labels) if completed else -1)
+            self._populate_catalog()
 
     def _use_model(self, path: Path) -> None:
         if self._engine_setup_pending:
@@ -1330,7 +1429,9 @@ class ModelCenterDialog(QtWidgets.QDialog):
         self.modelSelected.emit(str(path))
         self.accept()
 
-    def closeEvent(self, event) -> None:
+    def done(self, result: int) -> None:
+        # Escape invokes reject() directly, bypassing closeEvent.
+        self._stage_timer.stop()
         if self._catalog_reply is not None:
             self._catalog_reply.abort()
         if self._engine_reply is not None:
@@ -1345,7 +1446,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
             self._save_file.cancelWriting()
         if self._engine_save_file is not None:
             self._engine_save_file.cancelWriting()
-        super().closeEvent(event)
+        super().done(result)
 
 
 def _tier_min_ram(tier: str) -> float:

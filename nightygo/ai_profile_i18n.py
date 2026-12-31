@@ -1,6 +1,10 @@
 """AI Studio controls and profile validation in the five NightyGo locales."""
 
 PROFILE_ROWS = (
+    ("Connect", "Connect", "連線", "连接", "接続", "연결"),
+    ("Download", "Download", "下載", "下载", "ダウンロード", "다운로드"),
+    ("Install", "Install", "安裝", "安装", "インストール", "설치"),
+    ("The download is not a gzip model. Nothing was installed.", "The download is not a gzip model. Nothing was installed.", "下載內容不是 gzip 模型，未安裝。", "下载内容不是 gzip 模型，未安装。", "ダウンロードしたファイルはgzipモデルではないためインストールしませんでした。", "다운로드한 파일이 gzip 모델이 아니어서 설치하지 않았습니다."),
     ("Add local model…", "Add local model…", "加入本機模型…", "添加本地模型…", "ローカルモデルを追加…", "로컬 모델 추가…"),
     ("Local model", "Local model", "本機模型", "本地模型", "ローカルモデル", "로컬 모델"),
     ("Choose a gzip-compressed .bin.gz model.", "Choose a gzip-compressed .bin.gz model.", "請選擇以 gzip 壓縮的 .bin.gz 模型。", "请选择使用 gzip 压缩的 .bin.gz 模型。", "gzip圧縮された.bin.gzモデルを選択してください。", "gzip으로 압축된 .bin.gz 모델을 선택하세요."),

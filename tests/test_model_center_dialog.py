@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtNetwork, QtTest, QtWidgets
 
 from nightygo.ai_profile import AiProfile
 from nightygo.model_center import HardwareProfile, ModelCenterDialog, ModelRecord
@@ -120,3 +120,80 @@ class ModelCenterDialogTests(unittest.TestCase):
         self.settings.setValue("engine_program", str(self.directory / "settings.ini"))
         dialog._download_button.click()
         self.assertEqual(self.settings.value("engine_model"), str(model))
+
+    def start_download(self, dialog, content_length):
+        dialog._manager = MagicMock()
+        head = dialog._manager.head.return_value
+        head.rawHeader.return_value = content_length
+        head.error.return_value = QtNetwork.QNetworkReply.NetworkError.NoError
+        reply = dialog._manager.get.return_value
+        reply.isOpen.return_value = True
+        reply.error.return_value = QtNetwork.QNetworkReply.NetworkError.NoError
+        reply.readAll.return_value = b""
+        dialog._catalog = [ModelRecord("kata1-test", "https://media.katagotraining.org/test.bin.gz")]
+        dialog._populate_catalog()
+        dialog._begin_download(False)
+        return reply
+
+    def test_download_animation_size_fallback_and_atomic_install(self):
+        dialog = self.dialog()
+        content = gzip.compress(b"test")
+        target = self.directory / "models" / "kata1-test.bin.gz"
+        reply = self.start_download(dialog, str(len(content)).encode())
+        self.assertTrue(dialog._stage_timer.isActive())
+        self.assertEqual(dialog._progress.maximum(), 0)
+        marker = dialog._stage_labels[0].text()
+        dialog._animate_stage()
+        self.assertNotEqual(marker, dialog._stage_labels[0].text())
+        self.assertFalse(dialog._import_model_button.isEnabled())
+        self.assertFalse(dialog._models.isEnabled())
+        # A background catalogue refresh cannot change the in-flight target.
+        dialog._catalog = [ModelRecord("kata1-other", "https://media.katagotraining.org/other.bin.gz")]
+        dialog._populate_catalog()
+        self.assertEqual(dialog._selected.name, "kata1-test")
+        dialog._probe_finished()
+        self.assertTrue(dialog._stage_labels[0].property("complete"))
+        reply.readAll.side_effect = [content[:1], content[1:]]
+        dialog._write_download_chunk()
+        dialog._download_progress(1, -1)
+        self.assertEqual(dialog._progress.value(), 100 // len(content))
+        self.assertFalse(target.exists())
+        dialog._download_finished()
+        self.assertEqual(target.read_bytes(), content)
+        self.assertEqual(dialog._progress.value(), 100)
+        self.assertTrue(all(label.property("complete") for label in dialog._stage_labels))
+        self.assertFalse(dialog._stage_timer.isActive())
+        self.assertTrue(dialog._models.isEnabled())
+        self.assertFalse(dialog._download_only_button.isEnabled())
+        self.assertEqual(dialog._selected.local_path, target)
+
+    def test_bad_download_leaves_existing_network_intact(self):
+        target = self.directory / "models" / "kata1-test.bin.gz"
+        target.parent.mkdir()
+        original = gzip.compress(b"good")
+        target.write_bytes(original)
+        for length, payload in ((b"", b"html"), (b"10000", original)):
+            dialog = self.dialog()
+            reply = self.start_download(dialog, length)
+            dialog._probe_finished()
+            reply.readAll.return_value = payload
+            dialog._download_finished()
+            self.assertEqual(target.read_bytes(), original)
+            self.assertFalse(dialog._stage_timer.isActive())
+            self.assertFalse(dialog._busy)
+            self.assertIsNone(dialog._save_file)
+
+    def test_reject_aborts_download_and_removes_temporary_file(self):
+        dialog = self.dialog()
+        reply = self.start_download(dialog, b"")
+        dialog._probe_finished()
+        def abort():
+            reply.error.return_value = QtNetwork.QNetworkReply.NetworkError.OperationCanceledError
+            dialog._download_finished()
+        reply.abort.side_effect = abort
+        dialog.reject()
+        reply.abort.assert_called_once()
+        self.assertFalse(dialog._stage_timer.isActive())
+        self.assertFalse(dialog._busy)
+        self.assertIsNone(dialog._save_file)
+        self.assertFalse(list((self.directory / "models").iterdir()))

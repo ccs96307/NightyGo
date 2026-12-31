@@ -6,6 +6,18 @@ from nightygo.audio import StoneCaptureSound
 
 
 class CaptureSoundThresholdTests(unittest.TestCase):
+    def test_mute_clears_pending_and_never_plays_or_reports_cat(self):
+        from unittest.mock import patch
+        from nightygo.audio import StonePlacementSound
+        with patch("nightygo.audio.QSoundEffect") as effect:
+            sound = StonePlacementSound()
+            sound._pending_play.add("Mimi · Meow")
+            sound.set_sound("Off")
+            self.assertFalse(sound._pending_play)
+            self.assertFalse(sound.uses_cat_voice)
+            sound.play()
+            effect.return_value.play.assert_not_called()
+
     def test_group_sizes_select_distinct_capture_patterns(self) -> None:
         self.assertIsNone(StoneCaptureSound.band_for_count(0))
         self.assertEqual(StoneCaptureSound.band_for_count(1), "single")

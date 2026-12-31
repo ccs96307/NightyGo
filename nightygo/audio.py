@@ -42,12 +42,14 @@ class StonePlacementSound:
     @classmethod
     def available_sounds(cls):
         """Return sound names suitable for a settings selector."""
-        return tuple(cls.SOUND_FILES)
+        return (*cls.SOUND_FILES, "Off")
 
     def set_sound(self, name):
         """Select the sound to play on the next stone placement."""
-        if name in self._effects:
+        if name == "Off" or name in self._effects:
             self._selected_sound = name
+            if name == "Off":
+                self._pending_play.clear()
         else:
             logger.warning("Unknown placement sound %r; keeping %r", name, self._selected_sound)
 
@@ -57,11 +59,13 @@ class StonePlacementSound:
 
     @property
     def uses_cat_voice(self) -> bool:
-        return self.SOUND_FILES[self._selected_sound].startswith("cat_")
+        return self.SOUND_FILES.get(self._selected_sound, "").startswith("cat_")
 
     def play(self, name=None):
         """Play the selected sound, queueing one play while it loads."""
         sound_name = name or self._selected_sound
+        if sound_name == "Off":
+            return
         effect = self._effects.get(sound_name)
         if effect is None:
             logger.warning("Ignoring request for unknown placement sound %r", sound_name)

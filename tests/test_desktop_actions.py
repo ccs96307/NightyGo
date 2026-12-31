@@ -107,6 +107,22 @@ class DesktopActions(TestCase):
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
 
+    def test_persistent_marker_toggles_and_cancels_on_navigation(self):
+        w = self.window
+        w._select_markup_tool("circle")
+        for expected in (["dd"], []):
+            w._board._activate_point((3, 3))
+            self.assertEqual(w._controller.current_node.values("CR"), expected)
+            self.assertEqual(w._controller.moveCount, 0)
+        w._select_markup_tool("arrow")
+        w._board._activate_point((3, 4))
+        w._board._activate_point((4, 5))
+        self.assertEqual(w._controller.current_node.values("AR"), ["de:ef"])
+        w._controller.pass_turn()
+        self.assertFalse(w._board._markup_mode)
+        w._board._activate_point((2, 3))
+        self.assertEqual(w._controller.moveCount, 2)
+
     def test_preferences_preview_cancel_commit_and_safe_size_change(self):
         w = self.window
         original = w._ui_theme

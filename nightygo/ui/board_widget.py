@@ -18,6 +18,7 @@ class BoardWidget(QtWidgets.QWidget):
     point_clicked = QtCore.Signal(int, int)
     ownershipChanged = QtCore.Signal(list)
     touchChanged = QtCore.Signal(list)
+    markupChanged = QtCore.Signal('QVariantMap')
     candidatesChanged = QtCore.Signal(list)
     candidateClicked = QtCore.Signal(str)
     markupRequested = QtCore.Signal(int, int, str)
@@ -225,12 +226,15 @@ class BoardWidget(QtWidgets.QWidget):
         """Set SGF annotations for the currently displayed node."""
         keys = ("TR", "SQ", "CR", "MA", "LB", "AR", "LN")
         self._markup_properties = {key: list(properties.get(key, [])) for key in keys}
+        self.markupChanged.emit(self._markup_properties)
         self.update()
 
     def set_markup_mode(self, mode: str = "") -> None:
         """Route the next board click to a markup tool instead of playing."""
         self._clear_pointer()
         self._markup_mode = mode
+        if self._quick is not None:
+            self._quick.rootObject().setProperty("marking", bool(mode))
         self.setCursor(
             QtCore.Qt.CursorShape.CrossCursor
             if mode
@@ -277,8 +281,6 @@ class BoardWidget(QtWidgets.QWidget):
             return
         if self._markup_mode:
             mode = self._markup_mode
-            if mode not in ("line", "arrow"):
-                self.set_markup_mode("")
             self.markupRequested.emit(*point, mode)
             return
         for hint in self._analysis_points:
@@ -294,6 +296,7 @@ class BoardWidget(QtWidgets.QWidget):
         widget.installEventFilter(self)
         quick = widget.rootObject()
         self.ownershipChanged.connect(lambda values: quick.setProperty("ownership", values))
+        self.markupChanged.connect(lambda props: quick.setProperty("markup", props))
         self.touchChanged.connect(lambda point: quick.setProperty("touchPoint", point))
         quick.playRequested.connect(lambda x, y: self._activate_point((x, y)))
 

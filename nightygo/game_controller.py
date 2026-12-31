@@ -384,7 +384,7 @@ class GameController(QtCore.QObject):
 
     @QtCore.Slot(str, int, int, str)
     def add_markup(self, kind: str, x: int, y: int, label: str = "") -> None:
-        """Add an SGF point annotation to the current node."""
+        """Toggle the selected marker, treating a label as one mark per point."""
         identifiers = {
             "triangle": "TR",
             "square": "SQ",
@@ -404,8 +404,13 @@ class GameController(QtCore.QObject):
             return
         value = f"{point}:{label}" if kind == "label" else point
         values = self.session.current_node.properties.setdefault(identifier, [])
-        if value not in values:
+        old = next((v for v in values if (v[:2] if identifier == "LB" else v) == point), None)
+        if old is None:
             values.append(value)
+        else:
+            values.remove(old)
+            if not values:
+                del self.current_node.properties[identifier]
         self._publish()
 
     @QtCore.Slot(str, int, int, int, int)

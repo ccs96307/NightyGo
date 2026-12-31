@@ -595,6 +595,8 @@ class MainWindow(QtWidgets.QMainWindow):
             color = self._t("Black" if self.game.to_play == BLACK else "White")
             self.statusBar().showMessage(self._t("{color} to play", color=color))
             self._toolbar_status.setText(self._t("{color} to play", color=color))
+        if self._markup_actions.checkedAction().data():
+            self._toolbar_status.setText(self._markup_actions.checkedAction().text())
         self._populate_variations(self._variations.currentIndex())
         if self._analysis_data:
             self._refresh_candidate_hints()
@@ -625,7 +627,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tree_undo_action.setShortcut("Ctrl+Alt+Z")
         self._tree_undo_action.triggered.connect(self._controller.undo_tree_edit)
         markup_menu = menu.addMenu("Add board markup")
+        self._markup_actions = QtGui.QActionGroup(self)
+        self._markup_actions.setExclusive(True)
+        self._pending_line_start = None
+        self._markup_node = self._controller.current_node
         tools = (
+            ("Play stones", ""),
             ("Triangle", "triangle"),
             ("Square", "square"),
             ("Circle", "circle"),
@@ -636,6 +643,10 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         for label, mode in tools:
             action = markup_menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(mode)
+            self._markup_actions.addAction(action)
+            action.setChecked(not mode)
             action.triggered.connect(
                 lambda _checked=False, selected=mode: self._select_markup_tool(selected)
             )
@@ -1007,8 +1018,16 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.deleteLater()
 
     def _select_markup_tool(self, mode: str) -> None:
-        self._pending_line_start: tuple[int, int] | None = None
+        self._pending_line_start = None
         self._board.set_markup_mode(mode)
+        for action in self._markup_actions.actions():
+            if action.data() == mode:
+                action.setChecked(True)
+                self._toolbar_status.setText(self._t("Play stones") if not mode else action.text())
+                break
+        if not mode:
+            self.statusBar().clearMessage()
+            return
         action = "two intersections" if mode in ("line", "arrow") else "one intersection"
         self.statusBar().showMessage(self._t("Click {target} on the board to add markup", target=self._t(action)), 5000)
 
@@ -1020,7 +1039,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             x1, y1 = self._pending_line_start
             self._pending_line_start = None
-            self._board.set_markup_mode("")
             self._controller.add_line_markup(mode, x1, y1, x, y)
             return
         label = ""
@@ -1302,6 +1320,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         editing = isinstance(self.focusWidget(), (QtWidgets.QLineEdit, QtWidgets.QPlainTextEdit))
+        if not self._pv and not editing and event.key() == QtCore.Qt.Key.Key_Escape:
+            self._select_markup_tool("")
+            return
         if self._pv and not editing:
             if event.key() == QtCore.Qt.Key.Key_Escape:
                 self._close_preview()
@@ -2187,6 +2208,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._board.set_ownership((), 0)
         else:
             self._refresh_candidate_hints()
+        if self._markup_node is not self._controller.current_node:
+            self._markup_node = self._controller.current_node
+            self._select_markup_tool("")
         self._board.set_markup(self._controller.current_node.properties)
         self._board.set_game(self.game)
         self._refresh_estimate()
@@ -2215,3 +2239,5 @@ class MainWindow(QtWidgets.QMainWindow):
         self._capture_label.setText(
             self._t("Captured  Black: {black}   White: {white}", black=self.game.captures[BLACK], white=self.game.captures[WHITE])
         )
+        if self._markup_actions.checkedAction().data():
+            self._toolbar_status.setText(self._markup_actions.checkedAction().text())

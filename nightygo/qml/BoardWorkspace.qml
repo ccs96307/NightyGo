@@ -6,6 +6,10 @@ Rectangle {
     signal candidateRequested(string vertex)
     property var candidates: []
     property var ownership: []
+    property var markup: ({})
+    property bool marking: false
+    onMarkupChanged: board.requestPaint()
+    onMarkingChanged: board.requestPaint()
     property var touchPoint: []
     onOwnershipChanged: board.requestPaint()
     onTouchPointChanged: {
@@ -154,7 +158,7 @@ Rectangle {
                     ctx.lineWidth = Math.max(1, step*.04)
                     ctx.fillRect(cx-s/2,cy-s/2,s,s); ctx.strokeRect(cx-s/2,cy-s/2,s,s)
                 }
-                if (!color && !root.previewRows.length && x === root.hoverX && y === root.hoverY) {
+                if (!color && !root.marking && !root.previewRows.length && x === root.hoverX && y === root.hoverY) {
                     ctx.globalAlpha = 0.48
                     ctx.fillStyle = root.controller && root.controller.toPlay === 1 ? "#17191d" : "#faf9f4"
                 } else if (!color) continue
@@ -234,6 +238,45 @@ Rectangle {
                 ctx.fillStyle = marker[2]
                 ctx.fillText(marker[1], cx, cy)
             }
+            if (!root.previewRows.length) {
+                ctx.save()
+                ctx.strokeStyle = root.celestialBoard ? "#ffd166" : "#d6422f"
+                ctx.fillStyle = ctx.strokeStyle
+                ctx.lineWidth = Math.max(1.5, step*.075)
+                ctx.font = "bold " + Math.max(8, Math.round(step*.4)) + "px sans-serif"
+                const r = step * .34
+                for (const key of ["TR","SQ","CR","MA","AR","LN","LB"]) {
+                    for (const entry of (root.markup[key] || [])) {
+                        const x = entry.charCodeAt(0)-97, y = entry.charCodeAt(1)-97
+                        if (entry.length < 2 || x<0 || y<0 || x>=root.boardSize || y>=root.boardSize) continue
+                        const cx = margin+x*step, cy = margin+y*step
+                        ctx.beginPath()
+                        if (key==="LB") ctx.fillText(entry.slice(3),cx,cy)
+                        else if (key==="CR") ctx.arc(cx,cy,r,0,Math.PI*2)
+                        else if (key==="SQ") ctx.rect(cx-r,cy-r,2*r,2*r)
+                        else if (key==="TR") {
+                            ctx.moveTo(cx,cy-r); ctx.lineTo(cx+r,cy+r*.8)
+                            ctx.lineTo(cx-r,cy+r*.8); ctx.closePath()
+                        } else if (key==="MA") {
+                            ctx.moveTo(cx-r,cy-r); ctx.lineTo(cx+r,cy+r)
+                            ctx.moveTo(cx-r,cy+r); ctx.lineTo(cx+r,cy-r)
+                        } else if (entry.length===5 && entry[2]===":") {
+                            const ex = margin+(entry.charCodeAt(3)-97)*step
+                            const ey = margin+(entry.charCodeAt(4)-97)*step
+                            ctx.moveTo(cx,cy); ctx.lineTo(ex,ey)
+                            if (key==="AR") {
+                                const a = Math.atan2(ey-cy,ex-cx)
+                                for (const t of [a-.48,a+.48]) {
+                                    ctx.moveTo(ex,ey)
+                                    ctx.lineTo(ex-step*.43*Math.cos(t),ey-step*.43*Math.sin(t))
+                                }
+                            }
+                        }
+                        ctx.stroke()
+                    }
+                }
+                ctx.restore()
+            }
         }
         Connections {
             target: root.controller
@@ -262,7 +305,7 @@ Rectangle {
                 const p = pointAt(mouse)
                 if (p[0] < 0 || !root.controller) return
                 const candidate = root.candidates.find(c => c.x === p[0] && c.y === p[1])
-                if (candidate) root.candidateRequested(candidate.vertex)
+                if (!root.marking && candidate) root.candidateRequested(candidate.vertex)
                 else root.playRequested(p[0], p[1])
             }
         }

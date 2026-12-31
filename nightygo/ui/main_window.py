@@ -11,7 +11,7 @@ from PySide6.QtQuickWidgets import QQuickWidget
 from nightygo.audio import StoneCaptureSound, StonePlacementSound
 from nightygo.engine import AnalysisMove, AnalysisRoot, EngineConfig, GtpEngine
 from nightygo.game_controller import GameController
-from nightygo.i18n import LANGUAGES, retranslate_widget_tree, translate
+from nightygo.i18n import LANGUAGES, retranslate_widget_tree, system_language, translate
 from nightygo.library import GameLibrary
 from nightygo.materials import STONE_MATERIALS
 from nightygo.model import BLACK, WHITE, ReplayPosition
@@ -42,7 +42,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self._settings = QtCore.QSettings("NightyGo", "NightyGo")
-        self._language = str(self._settings.value("language", "en"))
+        self._language = str(self._settings.value("language", system_language()))
         if self._language not in LANGUAGES:
             self._language = "en"
         self._library = GameLibrary(self._settings)
@@ -81,8 +81,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._engine_shutdown_waiting = False
         self._board = BoardWidget(self)
         self._board.set_ui_theme(self._ui_theme)
-        self._board.set_board_material(self._settings.value("board_material", "Classic wood"))
-        self._board.set_stone_material(self._settings.value("stone_material", "Traditional"))
+        self._board.set_board_material(self._settings.value("board_material", "Night sky"))
+        self._board.set_stone_material(self._settings.value("stone_material", "Moonstone"))
         self._board.set_material_strength(int(self._settings.value("material_strength", 100)))
         self._board.set_performance_overlay(self._settings.value("show_performance", False, type=bool))
         self._board.set_motion_level(self._motion_level)
@@ -138,7 +138,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._displayed_root = self._controller.root
         self._tree_dock.setTitleBarWidget(DockTitleBar(self._tree_dock))
         self._game_tree.set_stone_material(
-            self._settings.value("stone_material", "Traditional")
+            self._settings.value("stone_material", "Moonstone")
         )
         self._game_tree.set_motion_level(self._motion_level)
 
@@ -230,7 +230,13 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis_widget.setLayout(analysis_layout)
         self._analysis_dock = QtWidgets.QDockWidget("AI Analysis", self)
         self._analysis_dock.setObjectName("analysisDock")
-        self._analysis_dock.setWidget(analysis_widget)
+        self._analysis_status.setWordWrap(True)
+        self._analysis_scroll = QtWidgets.QScrollArea(self)
+        self._analysis_scroll.setWidgetResizable(True)
+        self._analysis_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self._analysis_scroll.setWidget(analysis_widget)
+        self._analysis_scroll.setMinimumWidth(290)
+        self._analysis_dock.setWidget(self._analysis_scroll)
         self._analysis_dock.setTitleBarWidget(DockTitleBar(self._analysis_dock))
 
         self._comment_editor = QtWidgets.QPlainTextEdit(self)
@@ -380,10 +386,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._qml_workspace.rootContext().setContextProperty("uiLanguage", self._language)
         self._qml_workspace.rootContext().setContextProperty("uiFontSize", self._font_size)
         self._qml_workspace.rootContext().setContextProperty(
-            "boardMaterialName", self._settings.value("board_material", "Classic wood")
+            "boardMaterialName", self._settings.value("board_material", "Night sky")
         )
         self._qml_workspace.rootContext().setContextProperty(
-            "stoneMaterialName", self._settings.value("stone_material", "Traditional")
+            "stoneMaterialName", self._settings.value("stone_material", "Moonstone")
         )
         self._qml_workspace.rootContext().setContextProperty("motionLevel", self._motion_level)
         self._qml_workspace.rootContext().setContextProperty(
@@ -407,7 +413,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self._tree_dock)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self._analysis_dock)
         self.tabifyDockWidget(self._tree_dock, self._analysis_dock)
-        self._analysis_dock.hide()
+        self._analysis_dock.raise_()
+        self.resizeDocks([self._analysis_dock], [410], QtCore.Qt.Orientation.Horizontal)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, self._controls_dock)
         view_menu = self.menuBar().addMenu("View")
         qml_action = view_menu.addAction("QML workspace preview")
@@ -439,7 +446,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabifyDockWidget(self._tree_dock, self._library_dock)
         self._library_dock.hide()
         self.setWindowTitle("NightyGo")
-        self.resize(860, 760)
+        self.resize(1180, 860)
         self.resizeDocks(
             [self._controls_dock],
             [100],
@@ -455,6 +462,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._recovery_timer.setInterval(1200)
         self._recovery_timer.timeout.connect(self._write_recovery)
         self._controller.stateChanged.connect(self._schedule_recovery)
+        self._initial_layout = self.saveState(1)
+        reset_layout = view_menu.addAction("Reset panel layout")
+        reset_layout.triggered.connect(lambda: self.restoreState(self._initial_layout, 1))
+        saved_layout = self._settings.value("workspace/panels")
+        if isinstance(saved_layout, QtCore.QByteArray):
+            self.restoreState(saved_layout, 1)
         self._offer_recovery()
         self._refresh_library()
         self._refresh()
@@ -1287,6 +1300,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._recovery_timer.stop()
         self._remove_recovery()
+        # Never respawn a detached window over another app on the next launch.
+        if not any(dock.isFloating() for dock in self.findChildren(QtWidgets.QDockWidget)):
+            self._settings.setValue("workspace/panels", self.saveState(1))
         super().closeEvent(event)
 
     def _close_after_engine_shutdown(self, status: str) -> None:
@@ -1304,8 +1320,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._ui_theme,
             self._motion_level,
             self._stone_sound.selected_sound,
-            str(self._settings.value("board_material", "Classic wood")),
-            str(self._settings.value("stone_material", "Traditional")),
+            str(self._settings.value("board_material", "Night sky")),
+            str(self._settings.value("stone_material", "Moonstone")),
             int(self._settings.value("material_strength", 100)),
             self._settings.value("show_performance", False, type=bool),
         )
@@ -1344,13 +1360,13 @@ class MainWindow(QtWidgets.QMainWindow):
         for material in BoardWidget.available_board_materials():
             board_selector.addItem(self._t(material), material)
         board_selector.setCurrentIndex(board_selector.findData(
-            self._settings.value("board_material", "Classic wood")
+            self._settings.value("board_material", "Night sky")
         ))
         stone_selector = QtWidgets.QComboBox(dialog)
         for material in STONE_MATERIALS:
             stone_selector.addItem(self._t(material), material)
         stone_selector.setCurrentIndex(stone_selector.findData(
-            self._settings.value("stone_material", "Traditional")
+            self._settings.value("stone_material", "Moonstone")
         ))
         stone_preview_row = QtWidgets.QHBoxLayout()
         stone_preview_labels = []
@@ -1379,8 +1395,8 @@ class MainWindow(QtWidgets.QMainWindow):
         preset_selector = QtWidgets.QComboBox(dialog)
         for label in ("Custom", "Quiet wood", "Aurora night", "Moonlit study", "Mimi Mode"):
             preset_selector.addItem(self._t(label), label)
-        current_board = str(self._settings.value("board_material", "Classic wood"))
-        current_stone = str(self._settings.value("stone_material", "Traditional"))
+        current_board = str(self._settings.value("board_material", "Night sky"))
+        current_stone = str(self._settings.value("stone_material", "Moonstone"))
         if current_board == "Classic wood" and current_stone == "Traditional" and self._ui_theme == "Warm light":
             active_preset = "Quiet wood"
         elif current_board == "Starfield" and current_stone == "Starfield":

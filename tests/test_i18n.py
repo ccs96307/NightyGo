@@ -4,6 +4,14 @@ from nightygo.i18n import LANGUAGES, TRANSLATIONS, translate
 
 
 class TranslationTests(unittest.TestCase):
+    def test_system_script_and_unsupplied_region(self):
+        from PySide6.QtCore import QLocale
+        from nightygo.i18n import system_language
+
+        for name, code in (("zh_HK", "zh_TW"), ("zh_TW", "zh_TW"), ("zh_CN", "zh_CN"),
+                           ("ko_KR", "ko"), ("ja_JP", "ja"), ("fr_FR", "en")):
+            self.assertEqual(system_language(QLocale(name)), code)
+
     def test_every_source_has_all_five_locales(self):
         self.assertEqual(set(LANGUAGES), {"en", "zh_TW", "zh_CN", "ja", "ko"})
         for source, translations in TRANSLATIONS.items():

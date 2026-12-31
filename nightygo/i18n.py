@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+
+from .ai_profile_i18n import PROFILE_ROWS
 
 LANGUAGES = {
     "en": "English",
@@ -15,6 +17,7 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("Reset panel layout", "Reset panel layout", "還原面板配置", "还原面板布局", "パネル配置をリセット", "패널 배치 초기화"),
     ("Main line", "Main line", "只看主線", "只看主线", "本譜のみ", "본보만"),
     ("Fit tree", "Fit tree", "縮放全樹", "缩放全树", "全体表示", "전체 보기"),
     ("First position", "First position", "回到開局", "回到开局", "初期局面", "처음으로"),
@@ -331,12 +334,21 @@ _ROWS = (
     ("Stopping KataGo before closing…", "Stopping KataGo before closing…", "關閉前正在停止 KataGo…", "关闭前正在停止 KataGo…", "終了前にKataGoを停止中…", "닫기 전에 KataGo를 중지하는 중…"),
 )
 
-TRANSLATIONS = {row[0]: dict(zip(LANGUAGES, row[1:])) for row in _ROWS}
+TRANSLATIONS = {row[0]: dict(zip(LANGUAGES, row[1:])) for row in (*_ROWS, *PROFILE_ROWS)}
 _REVERSE = {
     (language, translated): source
     for source, values in TRANSLATIONS.items()
     for language, translated in values.items()
 }
+
+
+def system_language(locale: QtCore.QLocale | None = None) -> str:
+    """Use the system script on first launch; a saved choice always wins."""
+    locale = locale or QtCore.QLocale.system()
+    language = locale.name().split("_")[0]
+    if language == "zh":
+        return "zh_TW" if locale.script() == QtCore.QLocale.Script.TraditionalHanScript else "zh_CN"
+    return language if language in LANGUAGES else "en"
 
 
 def translate(source: str, language: str = "en", **values) -> str:

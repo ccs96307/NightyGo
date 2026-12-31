@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'web/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'nightygo/_version.py'
+      - 'scripts/release_version.py'
       - 'scripts/build-web-engine.sh'
       - 'scripts/katago-browser-*'
       - 'scripts/check-web-eval.cjs'
@@ -30,6 +34,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check browser, desktop and package versions
+        run: python3 scripts/release_version.py
       - name: Install Eigen headers
         run: sudo apt-get update && sudo apt-get install -y libeigen3-dev
       - name: Install Emscripten

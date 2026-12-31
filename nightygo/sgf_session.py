@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from nightygo import __version__
 from nightygo.model import BLACK, WHITE, GoGame, Move
 from nightygo.sgf import SgfError, SgfNode
 
@@ -27,7 +28,7 @@ class SgfGameSession:
                 "GM": ["1"],
                 "FF": ["4"],
                 "CA": ["UTF-8"],
-                "AP": ["NightyGo:0.1.0"],
+                "AP": [f"NightyGo:{__version__}"],
                 "SZ": [str(size)],
                 "KM": ["6.5"],
             }

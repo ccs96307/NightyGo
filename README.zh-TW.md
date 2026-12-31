@@ -42,3 +42,17 @@ uv run --locked python -m nightygo
 使用「File → Open SGF」開啟棋譜，使用「File → Save SGF」儲存。
 AI 設定集中在 AI Studio。選擇模型後按「一鍵設定 AI」，即可在同一流程安裝官方引擎、下載並設為目前模型；也可在引擎區選擇既有執行檔並調整進階啟動參數。模型與自動安裝的引擎會存放於應用程式資料目錄。自動安裝目前支援 64 位元 Linux／Windows 的官方 OpenCL 套件；其他系統可指定既有 KataGo 執行檔。記憶體建議依可用 RAM／VRAM 和模型架構估算，實際需求也會受引擎後端和搜尋快取影響。Preferences 的字級、主題、動態效果、音效與材質會即時預覽；按「確定」才儲存，按「取消」會還原原設定。
 可使用頂端工具列的語言選單，在 English、繁體中文、简体中文、日本語與 한국어 之間切換；選擇會自動記住。
+
+## 發布與版本同步
+
+在已更新且沒有追蹤檔變更的 `main` 上執行 `bash scripts/prepare-release.sh v0.2.1`
+（以下一版為例）。工具會同步 Python 套件、uv 鎖檔和兩端版本，只提交版本檔並建立本機註解標籤。
+確認後執行工具印出的原子推送指令，一次推送 main 和標籤；不會移動既有標籤。
+桌面 CI 依 `v主版.次版.修訂版` 標籤打包，並檢查各平台的版本資訊。
+Pages 會檢查 main 內已提交的版本；先用工具準備標籤，才能讓原始碼、網站和發布檔同步。
+單獨推標籤不會回寫原始碼。無視窗查詢：
+
+```bash
+python3 scripts/release_version.py
+uv run --locked python -m nightygo --version
+```

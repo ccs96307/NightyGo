@@ -63,3 +63,19 @@ settings.
 Use the language selector in the top toolbar to switch the interface among
 English, Traditional Chinese, Simplified Chinese, Japanese and Korean; the
 selection is remembered.
+
+## Release versions
+
+From a clean, up-to-date `main`, run `bash scripts/prepare-release.sh v0.2.1`
+(example next tag). This syncs the Python package, uv lock and both clients,
+commits only version files, and creates a local annotated tag. Review the result,
+then use the atomic push printed by the script. It never moves an existing tag.
+Desktop tag builds use the exact stable `vMAJOR.MINOR.PATCH` tag and verify
+the packaged OS metadata. Pages validates the committed main version;
+prepare before tagging so source archives and Pages match the binaries.
+A tag alone cannot rewrite source history. Check a checkout without launching Qt:
+
+```bash
+python3 scripts/release_version.py
+uv run --locked python -m nightygo --version
+```

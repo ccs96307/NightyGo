@@ -1,4 +1,13 @@
 /** Small, dependency-free SGF collection parser and serializer. */
+import {APP_VERSION} from './version.js';
+
+export function makeRoot(size = 19) {
+  return {
+    props: {GM:['1'], FF:['4'], CA:['UTF-8'], AP:['NightyGo Web:' + APP_VERSION], SZ:[String(size)], KM:['6.5']},
+    children: [],
+  };
+}
+
 function parseCollection(text, onTree) {
   let i = 0;
   const skip = () => { while (/\s/.test(text[i] || '') && i < text.length) i++; };

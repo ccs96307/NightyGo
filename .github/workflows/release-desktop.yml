@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package:
@@ -37,28 +37,48 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Synchronize and validate the release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            uv run --no-project --python 3.12 python scripts/release_version.py --set "$GITHUB_REF_NAME"
+            version=$(uv run --no-project --python 3.12 python scripts/release_version.py --check "$GITHUB_REF_NAME")
+          else
+            version=$(uv run --no-project --python 3.12 python scripts/release_version.py)
+          fi
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+
       - name: Install locked application dependencies
         run: uv sync --locked
 
-      - name: Package application on Unix
-        if: runner.os != 'Windows'
-        run: >-
-          uv run --with pyinstaller pyinstaller --noconfirm --clean --windowed --onedir
-          --name NightyGo
-          --add-data "nightygo/assets:nightygo/assets"
-          --add-data "nightygo/qml:nightygo/qml"
-          --add-data "web/go-rules.js:nightygo/assets"
-          main.py
+      - name: Check installed version and SGF metadata without a display
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked python -m unittest discover -s tests -p test_release_version.py
 
-      - name: Package application on Windows
+      - name: Package application
+        run: uv run --locked --with pyinstaller pyinstaller --noconfirm --clean NightyGo.spec
+
+      - name: Verify Linux binary version without opening the board
+        if: runner.os == 'Linux'
+        run: test "$(dist/NightyGo/NightyGo --version)" = "NightyGo $RELEASE_VERSION"
+
+      - name: Verify macOS bundle version
+        if: runner.os == 'macOS'
+        run: |
+          for key in CFBundleVersion CFBundleShortVersionString; do
+            test "$(plutil -extract "$key" raw dist/NightyGo.app/Contents/Info.plist)" = "$RELEASE_VERSION"
+          done
+
+      - name: Verify Windows executable version
         if: runner.os == 'Windows'
-        run: >-
-          uv run --with pyinstaller pyinstaller --noconfirm --clean --windowed --onedir
-          --name NightyGo
-          --add-data "nightygo/assets;nightygo/assets"
-          --add-data "nightygo/qml;nightygo/qml"
-          --add-data "web/go-rules.js;nightygo/assets"
-          main.py
+        shell: pwsh
+        run: |
+          $meta = (Get-Item dist/NightyGo/NightyGo.exe).VersionInfo
+          if ($meta.ProductVersion -ne $env:RELEASE_VERSION -or $meta.FileVersion -ne $env:RELEASE_VERSION) {
+            throw "NightyGo.exe does not match $env:RELEASE_VERSION"
+          }
 
       - name: Create Linux archive
         if: runner.os == 'Linux'
@@ -82,6 +102,8 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: package
     runs-on: ubuntu-latest
     steps:

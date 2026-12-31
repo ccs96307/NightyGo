@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layoutGameTree, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from '../sgf-core.js';
+import {APP_VERSION} from '../version.js';
+import {layoutGameTree, makeRoot, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from '../sgf-core.js';
 
 test('parses a main line and sibling variations', () => {
   const [root] = parseSgf('(;FF[4];B[aa](;W[bb])(;W[cc]))');
@@ -93,4 +94,12 @@ test('promote and delete restore original variations without discarding later ch
   assert.equal(branch.children.pop(), later);
   assert.equal(serializeSgf(game), original);
   assert.equal(editVariation([game], 'remove'), null);
+});
+
+test('new SGFs use the release version; imported AP is preserved', () => {
+  const [game] = parseSgf(serializeSgf(makeRoot(13)));
+  assert.deepEqual(game.props.AP, ['NightyGo Web:' + APP_VERSION]);
+  assert.deepEqual(game.props.SZ, ['13']);
+  const [other] = parseSgf('(;AP[Another:2.1]SZ[9];B[aa])');
+  assert.match(serializeSgf(other), /AP\[Another:2.1\]/);
 });

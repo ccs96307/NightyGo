@@ -6,7 +6,7 @@ import sys
 
 from PySide6 import QtCore, QtWidgets
 
-from nightygo.ui.main_window import MainWindow
+from nightygo import __version__
 
 logger = logging.getLogger("nightygo")
 
@@ -28,10 +28,17 @@ def configure_logging() -> None:
 
 def main() -> int:
     """Run NightyGo and return the Qt event-loop exit code."""
+    if sys.argv[1:] == ["--version"]:
+        print(f"NightyGo {__version__}")
+        return 0
+
+    from nightygo.ui.main_window import MainWindow
+
     configure_logging()
-    logger.info("Starting NightyGo")
+    logger.info("Starting NightyGo %s", __version__)
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName("NightyGo")
+    app.setApplicationVersion(__version__)
     try:
         window = MainWindow()
     except Exception:

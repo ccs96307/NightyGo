@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,22 @@ class _TreeEdit:
     cursor: SgfNode
     changes: tuple[tuple[SgfNode, SgfNode, int], ...]
     deleted: bool = False
+
+
+def handicap_points(size: int, count: int) -> list[str]:
+    """Use the web client's placement order, including center for odd counts."""
+    if size not in (9, 13, 19) or count not in (0, *range(2, 10)):
+        raise ValueError("Choose 0 or 2–9 handicap stones on a 9, 13 or 19 board.")
+    low, mid = (2 if size == 9 else 3), size // 2
+    high = size - 1 - low
+    points = [(high, low), (low, high), (high, high), (low, low)][:count]
+    if count >= 6:
+        points.extend([(low, mid), (high, mid)])
+    if count >= 8:
+        points.extend([(mid, low), (mid, high)])
+    if count in (5, 7, 9):
+        points.append((mid, mid))
+    return [_encode_point(point) for point in points]
 
 
 class GameController(QtCore.QObject):
@@ -281,8 +298,8 @@ class GameController(QtCore.QObject):
         if not identifier or not identifier.isupper():
             self._emit_error(f"Invalid SGF property identifier: {identifier}")
             return
-        if identifier == "RU":
-            self.set_game_info({"RU": value})
+        if identifier in {"RU", "HA", "KM"}:
+            self.set_game_info({identifier: value})
             return
         if value:
             self.session.root.properties[identifier] = [value]
@@ -290,25 +307,71 @@ class GameController(QtCore.QObject):
             self.session.root.properties.pop(identifier, None)
         self._publish()
 
-    def set_game_info(self, values: dict[str, str]) -> None:
-        """Update standard SGF root metadata in one state change."""
-        allowed = {"PB", "PW", "BR", "WR", "DT", "EV", "RO", "RE", "KM", "RU", "TM", "OT"}
-        invalid = next((identifier for identifier in values if identifier not in allowed), None)
-        if invalid is not None:
-            self._emit_error(f"Unsupported game-info property: {invalid}")
-            return
-        if "RU" in values and values["RU"].strip() != (self.root.values("RU") or [""])[0]:
-            try:
-                self.session.apply_rules(values["RU"].strip())
-            except (SgfError, ValueError) as error:
-                self._emit_error(str(error))
-                return
-        for identifier, value in values.items():
-            if value.strip():
-                self.session.root.properties[identifier] = [value.strip()]
-            else:
-                self.session.root.properties.pop(identifier, None)
+    @property
+    def can_change_handicap(self) -> bool:
+        root = self.root
+        if self.boardSize not in (9, 13, 19) or root.children:
+            return False
+        if any(root.values(key) for key in ("B", "W", "AW", "AE")):
+            return False
+        try:
+            count = int((root.values("HA") or ["0"])[0])
+            points = handicap_points(self.boardSize, count)
+        except ValueError:
+            return False
+        return sorted(root.values("AB")) == sorted(points)
+
+    def set_game_info(self, values: dict[str, str]) -> bool:
+        """Validate a prospective setup and every affected line before committing."""
+        allowed = {"PB", "PW", "BR", "WR", "DT", "EV", "RO", "RE", "KM", "RU", "TM", "OT", "HA"}
+        props = self.root.properties.copy()
+        rebuild = False
+        try:
+            for key, raw in values.items():
+                if key not in allowed:
+                    raise ValueError(f"Unsupported game-info property: {key}")
+                value = raw.strip()
+                if value == (self.root.values(key) or [""])[0]:
+                    continue
+                if key == "KM" and value and not math.isfinite(float(value)):
+                    raise ValueError("Invalid komi")
+                if key == "HA":
+                    if not self.can_change_handicap:
+                        raise ValueError("Set handicap stones before starting the game.")
+                    count = int(value or "0")
+                    points = handicap_points(self.boardSize, count)
+                    if count:
+                        props.update(HA=[str(count)], AB=points, PL=["W"])
+                    else:
+                        for identifier in ("HA", "AB", "PL"):
+                            props.pop(identifier, None)
+                    rebuild = True
+                    continue
+                if key == "RU":
+                    rebuild = True
+                if value:
+                    props[key] = [value]
+                else:
+                    props.pop(key, None)
+            if rebuild:
+                candidate = SgfNode(props, self.root.children)
+                session = SgfGameSession(candidate)
+                pending = [candidate]
+                while pending:
+                    node = pending.pop()
+                    if node.children:
+                        pending.extend(node.children)
+                    elif node is not candidate:
+                        session.navigate_to(node)
+                session.navigate_to(candidate if self.current_node is self.root else self.current_node)
+        except ValueError as error:
+            self._emit_error(str(error))
+            return False
+        self.root.properties = props
+        if rebuild:
+            self.session.game = session.game
         self._publish()
+        return True
 
     @QtCore.Slot(str)
     def set_current_comment(self, comment: str) -> None:

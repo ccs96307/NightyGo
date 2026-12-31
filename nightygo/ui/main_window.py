@@ -810,6 +810,15 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             inputs[identifier] = field
             form.addRow(self._t(label), field)
+        handicap = QtWidgets.QComboBox(dialog)
+        handicap.addItems(["0", *map(str, range(2, 10))])
+        current = (self._controller.root.values("HA") or ["0"])[0]
+        if handicap.findText(current) < 0:
+            handicap.addItem(current)
+        handicap.setCurrentText(current)
+        handicap.setEnabled(self._controller.can_change_handicap)
+        handicap.setToolTip(self._t("Set handicap before play. Custom setups are preserved."))
+        form.addRow(self._t("Handicap"), handicap)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
@@ -817,15 +826,34 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(self._t("OK"))
         buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(self._t("Cancel"))
-        buttons.accepted.connect(dialog.accept)
+        error = QtWidgets.QLabel(dialog)
+        error.setWordWrap(True)
+        error.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        error.hide()
+
+        def save_info() -> None:
+            values = {key: field.text() for key, field in inputs.items()}
+            if handicap.isEnabled() and current != handicap.currentText():
+                values["HA"] = handicap.currentText()
+            if self._controller.set_game_info(values):
+                dialog.accept()
+            else:
+                error.setText(self._t("Check komi, handicap and the rules of all variations."))
+                error.show()
+
+        buttons.accepted.connect(save_info)
         buttons.rejected.connect(dialog.reject)
         layout = QtWidgets.QVBoxLayout(dialog)
-        layout.addLayout(form)
+        page = QtWidgets.QWidget()
+        page.setLayout(form)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        layout.addWidget(scroll)
+        layout.addWidget(error)
         layout.addWidget(buttons)
-        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            self._controller.set_game_info(
-                {key: field.text() for key, field in inputs.items()}
-            )
+        dialog.resize(540, 660)
+        dialog.exec()
 
     def _select_markup_tool(self, mode: str) -> None:
         self._pending_line_start: tuple[int, int] | None = None

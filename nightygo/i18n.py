@@ -17,6 +17,9 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("Handicap", "Handicap", "讓子", "让子", "置き石", "접바둑"),
+    ("Set handicap before play. Custom setups are preserved.", "Set handicap before play. Custom setups are preserved.", "開局前可設定讓子。自訂擺棋將會保留。", "开局前可设置让子。保留自定义摆棋。", "対局前に設定します。独自の配石は保持されます。", "시작 전에 설정하세요. 사용자 배치는 유지됩니다."),
+    ("Check komi, handicap and the rules of all variations.", "Check komi, handicap and the rules of all variations.", "請檢查貼目、讓子和所有分支是否符合規則。", "请检查贴目、让子和所有分支是否符合规则。", "コミ、置き石、すべての分岐のルールを確認してください。", "덤, 접바둑, 모든 분기 규칙을 확인하세요."),
     ("Reset panel layout", "Reset panel layout", "還原面板配置", "还原面板布局", "パネル配置をリセット", "패널 배치 초기화"),
     ("Main line", "Main line", "只看主線", "只看主线", "本譜のみ", "본보만"),
     ("Fit tree", "Fit tree", "縮放全樹", "缩放全树", "全体表示", "전체 보기"),

@@ -20,9 +20,33 @@ function preparePosition(moves, toPlay, komi, rules = '', handicap = 0) {
     moduleInstance._free(operations);
   }
 }
+// These are ceilings, not a VRAM estimate. The compiled engine also caps
+// the row count by shape, scratch memory and per-dispatch limits.
+function transformerRows(adapter, hardware) {
+  const info = adapter?.info;
+  if (!info?.vendor || info.isFallbackAdapter || adapter.isFallbackAdapter ||
+      /swiftshader|llvmpipe|software/i.test([info.vendor,info.architecture,info.description].join(' '))) return 1;
+  const cores = hardware.hardwareConcurrency || 1;
+  const memory = hardware.deviceMemory; // approximate host RAM, not GPU memory
+  if (cores < 4 || (memory && memory < 4) ||
+      !(adapter.limits?.maxStorageBufferBindingSize >= 128 * 1024 * 1024)) return 1;
+  if (cores >= 8 && memory >= 8 && /^(nvidia|amd)$/i.test(info.vendor)) return 4;
+  return 2;
+}
+async function configureInference(engine) {
+  if (!engine._kgeSetTransformerRows || !self.navigator?.gpu) return;
+  try {
+    const adapter = await self.navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+    engine._kgeSetTransformerRows(transformerRows(adapter, self.navigator));
+  } catch {
+    // A failed optional hint must not prevent Dawn or WASM fallback loading.
+    engine._kgeSetTransformerRows(1);
+  }
+}
 async function load({bytes, size}, onProgress = () => {}) {
   boardSize = size;
   moduleInstance = await createKata({locateFile: name => new URL(`assets/engine/${name}`, self.location.href).href});
+  await configureInference(moduleInstance);
   onProgress('loadingNetwork');
   moduleInstance.FS.writeFile('/nightygo-model.bin.gz', new Uint8Array(bytes));
   const ok = await moduleInstance.ccall('kgeLoad','number',['string','number'],['/nightygo-model.bin.gz',boardSize],{async:true});

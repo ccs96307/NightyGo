@@ -20,6 +20,7 @@ from nightygo.model_center import (
     ModelCenterDialog,
     apply_config_argument,
     apply_model_argument,
+    automatic_search_options,
     ensure_gtp_config,
     prepare_gtp_engine,
 )
@@ -1133,7 +1134,8 @@ class MainWindow(QtWidgets.QMainWindow):
         arguments = list(apply_model_argument(arguments, str(model)))
         if "-override-config" not in arguments and not any(a.startswith("-override-config=") for a in arguments):
             # Keep finite search history and GTP color perspective consistent with analysis.
-            arguments.extend(("-override-config", "reportAnalysisWinratesAs=SIDETOMOVE,ignorePreRootHistory=true"))
+            options = "reportAnalysisWinratesAs=SIDETOMOVE,ignorePreRootHistory=true"
+            arguments.extend(("-override-config", options + automatic_search_options(config)))
         self._analysis_requested = not (preload or self._review_requested or self._move_target)
         self._analysis_status.setText(self._t("Starting KataGo…"))
         logger.info("Starting KataGo for analysis: %s %s", program, arguments)

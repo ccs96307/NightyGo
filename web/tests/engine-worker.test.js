@@ -99,3 +99,19 @@ test('a real child is published at visit two without waiting for a refresh tick'
   await worker.done();
   assert.equal(worker.messages.at(-1).result.rootVisits, 16);
 });
+
+test('software and low-resource adapters keep conservative transformer ceilings', () => {
+  const context = vm.createContext({self:{}, importScripts() {}});
+  vm.runInContext(source, context);
+  const rows = vm.runInContext('transformerRows', context);
+  const adapter = {info:{vendor:'nvidia'}, limits:{maxStorageBufferBindingSize:134217728}};
+  const fast = {hardwareConcurrency:16,deviceMemory:8};
+  assert.equal(rows(null, fast), 1);
+  assert.equal(rows({...adapter,info:{vendor:'google',architecture:'swiftshader'}}, fast), 1);
+  assert.equal(rows({...adapter,isFallbackAdapter:true}, fast), 1);
+  assert.equal(rows({...adapter,limits:{}}, fast), 1);
+  assert.equal(rows(adapter, {...fast, deviceMemory:2}), 1);
+  assert.equal(rows(adapter, {...fast, hardwareConcurrency:4}), 2);
+  assert.equal(rows(adapter, fast), 4);
+  assert.equal(rows({...adapter,info:{vendor:'apple'}}, fast), 2);
+});

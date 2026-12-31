@@ -33,12 +33,39 @@ KATAGO_RELEASES_URL = "https://api.github.com/repos/lightvector/KataGo/releases?
 KATAGO_REPOSITORY = "https://github.com/lightvector/KataGo/"
 
 
+def managed_gtp_config() -> Path:
+    app_data = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.AppDataLocation)
+    return Path(app_data) / "engines" / "gtp_example.cfg"
+
+
+def search_limits(cores: int, ram_gib: float) -> tuple[int, int]:
+    """Reserve CPU capacity for Qt; limit parallel leaves under memory pressure."""
+    cap = 2 if 0 < ram_gib < 4 else 4 if 0 < ram_gib < 8 else 8
+    threads = min(cap, max(1, cores // 2))
+    # Upstream advises against nnMaxBatchSize=1 on OpenVINO.
+    return threads, max(2, threads)
+
+
+def automatic_search_options(config: Path) -> str:
+    """Only tune an intact NightyGo-managed config, never a user's engine file."""
+    source = Path(__file__).resolve().parent / "assets" / "katago_gtp_example.cfg"
+    if config != managed_gtp_config():
+        return ""
+    try:
+        if config.read_bytes() != source.read_bytes():
+            return ""
+    except OSError:
+        return ""
+    # Keep GPU discovery subprocesses out of the GUI's engine-start path.
+    cores = QtCore.QThread.idealThreadCount()
+    memory = HardwareProfile.detect(local_only=True).available_ram_gib
+    threads, batch = search_limits(cores, memory)
+    return f",numSearchThreads={threads},nnMaxBatchSize={batch}"
+
+
 def ensure_gtp_config() -> Path:
     """Install the bundled upstream GTP defaults in the application data dir."""
-    app_data = Path(QtCore.QStandardPaths.writableLocation(
-        QtCore.QStandardPaths.StandardLocation.AppDataLocation
-    ))
-    config = app_data / "engines" / "gtp_example.cfg"
+    config = managed_gtp_config()
     source = Path(__file__).resolve().parent / "assets" / "katago_gtp_example.cfg"
     if not config.is_file() or config.stat().st_size != source.stat().st_size:
         config.parent.mkdir(parents=True, exist_ok=True)
@@ -127,7 +154,7 @@ class HardwareProfile:
         return self.gpu_available_bytes / (1024**3)
 
     @classmethod
-    def detect(cls) -> HardwareProfile:
+    def detect(cls, *, local_only: bool = False) -> HardwareProfile:
         total = available = 0
         system = platform.system()
         try:
@@ -154,7 +181,7 @@ class HardwareProfile:
                 status.dwLength = ctypes.sizeof(status)
                 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
                     total, available = status.ullTotalPhys, status.ullAvailPhys
-            elif system == "Darwin":
+            elif system == "Darwin" and not local_only:
                 page_size = os.sysconf("SC_PAGE_SIZE")
                 total = os.sysconf("SC_PHYS_PAGES") * page_size
                 page_counts = subprocess.run(
@@ -171,7 +198,7 @@ class HardwareProfile:
 
         gpu_name = ""
         gpu_total = gpu_available = 0
-        if shutil.which("nvidia-smi"):
+        if not local_only and shutil.which("nvidia-smi"):
             try:
                 result = subprocess.run(
                     ["nvidia-smi", "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],

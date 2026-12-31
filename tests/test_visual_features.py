@@ -62,6 +62,31 @@ class VisualFeatureTests(unittest.TestCase):
         self.assertGreaterEqual(selected[0], 0)
         self.assertLessEqual(selected[0], 60)
 
+    def test_touch_drag_previews_and_separate_tap_confirms(self):
+        board = BoardWidget()
+        board.set_game(GoGame())
+        plays = []
+        board.point_clicked.connect(lambda x, y: plays.append((x, y)))
+        events = QtCore.QEvent.Type
+        board._touch(events.TouchBegin, (3, 3))
+        board._touch(events.TouchUpdate, (4, 3))
+        board._touch(events.TouchEnd, (4, 3))
+        self.assertFalse(plays)
+        self.assertEqual(board._touch_point, (4, 3))
+        self.assertIsNotNone(board.grab())
+        board._touch(events.TouchBegin, (4, 3))
+        board._touch(events.TouchEnd, (4, 3))
+        self.assertEqual(plays, [(4, 3)])
+        self.assertIsNone(board._touch_point)
+        board._touch(events.TouchBegin, (18, 18))
+        board._touch(events.TouchEnd, (18, 18))
+        board.set_game(GoGame(9))
+        self.assertIsNone(board._hover_point)
+        self.assertIsNone(board._touch_point)
+        QtTest.QTest.mouseClick(board, QtCore.Qt.MouseButton.LeftButton, pos=board.rect().center())
+        self.assertEqual(plays[-1], (4, 4))
+        self.assertEqual(len(plays), 2)
+
     def test_high_contrast_palette_has_bright_text_and_accent(self):
         palette = _PALETTES["High contrast"]
         self.assertEqual(palette["text"], "#ffffff")

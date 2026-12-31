@@ -16,6 +16,8 @@ class BoardWidget(QtWidgets.QWidget):
     """Draw a Go board and emit clicked intersections."""
 
     point_clicked = QtCore.Signal(int, int)
+    ownershipChanged = QtCore.Signal(list)
+    touchChanged = QtCore.Signal(list)
     candidatesChanged = QtCore.Signal(list)
     candidateClicked = QtCore.Signal(str)
     markupRequested = QtCore.Signal(int, int, str)
@@ -59,6 +61,11 @@ class BoardWidget(QtWidgets.QWidget):
         self._last_interaction_tick = 0.0
         self.setMinimumSize(440, 440)
         self.setMouseTracking(True)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents)
+        self._touch_point = None
+        self._touch_confirm = None
+        self._touch_cancelled = False
+        self._quick = None
 
     @staticmethod
     def available_board_materials() -> tuple[str, ...]:
@@ -167,6 +174,11 @@ class BoardWidget(QtWidgets.QWidget):
     def set_game(self, game: GoGame) -> None:
         """Set the model snapshot to draw."""
         previous = self._board_snapshot
+        if self._game is not game or previous != game.board:
+            self._clear_pointer()
+        if previous and len(previous) != game.size:
+            previous = None
+            self._stone_transitions.clear()
         transitions: dict[tuple[int, int], tuple[int, str]] = {}
         if previous is not None and previous != game.board and self._motion_level != "off":
             for y, (old_row, new_row) in enumerate(zip(previous, game.board)):
@@ -202,6 +214,7 @@ class BoardWidget(QtWidgets.QWidget):
         """Display KataGo ownership as a subtle heat map beneath stones."""
         self._ownership = tuple(values)
         self._ownership_size = board_size
+        self.ownershipChanged.emit(list(values))
         self.update()
 
     def set_rule_markers(self, markers: list[list]) -> None:
@@ -216,6 +229,7 @@ class BoardWidget(QtWidgets.QWidget):
 
     def set_markup_mode(self, mode: str = "") -> None:
         """Route the next board click to a markup tool instead of playing."""
+        self._clear_pointer()
         self._markup_mode = mode
         self.setCursor(
             QtCore.Qt.CursorShape.CrossCursor
@@ -251,9 +265,100 @@ class BoardWidget(QtWidgets.QWidget):
             return None
         return x, y
 
+    def _clear_pointer(self) -> None:
+        if self._touch_point is not None:
+            self.touchChanged.emit([])
+        self._touch_point = self._touch_confirm = self._hover_point = None
+        self._preview_target_opacity = self._preview_opacity = 0.0
+        self.update()
+
+    def _activate_point(self, point: tuple[int, int]) -> None:
+        if self.previewing_variation:
+            return
+        if self._markup_mode:
+            mode = self._markup_mode
+            if mode not in ("line", "arrow"):
+                self.set_markup_mode("")
+            self.markupRequested.emit(*point, mode)
+            return
+        for hint in self._analysis_points:
+            if (hint.x, hint.y) == point:
+                self.candidateClicked.emit(hint.vertex)
+                return
+        self.point_clicked.emit(*point)
+
+    def bind_quick_board(self, widget) -> None:
+        """Share the same touch confirmation state with the Qt Quick canvas."""
+        self._quick = widget
+        widget.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents)
+        widget.installEventFilter(self)
+        quick = widget.rootObject()
+        self.ownershipChanged.connect(lambda values: quick.setProperty("ownership", values))
+        self.touchChanged.connect(lambda point: quick.setProperty("touchPoint", point))
+        quick.playRequested.connect(lambda x, y: self._activate_point((x, y)))
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._quick and self._handle_touch(event, watched):
+            return True
+        return super().eventFilter(watched, event)
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        return self._handle_touch(event) or super().event(event)
+
+    def _handle_touch(self, event, quick=None) -> bool:
+        kind = event.type()
+        types = QtCore.QEvent.Type
+        if kind in (types.TouchBegin, types.TouchUpdate, types.TouchEnd, types.TouchCancel):
+            event.accept()
+            points = event.points()
+            if kind == types.TouchBegin:
+                self._touch_cancelled = False
+            if kind == types.TouchCancel or len(points) != 1 or self.previewing_variation:
+                self._touch_cancelled = True
+                self._clear_pointer()
+            if not self._touch_cancelled:
+                pos = points[0].position()
+                if quick is not None and self._game:
+                    span = min(quick.width(), quick.height()) * .94 * .85
+                    step = span / max(1, self._game.size - 1)
+                    x = round((pos.x() - (quick.width() - span) / 2) / step) if step else -1
+                    y = round((pos.y() - (quick.height() - span) / 2) / step) if step else -1
+                    point = (x, y) if 0 <= x < self._game.size and 0 <= y < self._game.size else None
+                else:
+                    point = self._point_at(pos)
+                self._touch(kind, point)
+            return True
+        return False
+
+    def _touch(self, kind, point) -> None:
+        """A drag previews; only a separate tap at that intersection plays."""
+        if point is None:
+            self._clear_pointer()
+            return
+        direct = self._markup_mode or any((c.x, c.y) == point for c in self._analysis_points)
+        if not direct and self._game.board[point[1]][point[0]] != EMPTY:
+            self._clear_pointer()
+            return
+        if kind == QtCore.QEvent.Type.TouchBegin:
+            self._touch_confirm = self._touch_point
+        if self._touch_confirm != point:
+            self._touch_confirm = None
+        if kind == QtCore.QEvent.Type.TouchEnd and (direct or self._touch_confirm == point):
+            self._clear_pointer()
+            self._activate_point(point)
+            return
+        self._touch_point = self._hover_point = point
+        self.touchChanged.emit([] if direct else list(point))
+        self._preview_target_opacity = self._preview_opacity = 0.0 if direct else 1.0
+        self.update()
+
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._touch_point is not None:
+            self._clear_pointer()
         point = self._point_at(event.position())
-        if self.previewing_variation or (point is not None and self._game.board[point[1]][point[0]] != EMPTY):
+        if (self.previewing_variation or self._markup_mode
+                or (point is not None and self._game.board[point[1]][point[0]] != EMPTY)
+                or any((c.x, c.y) == point for c in self._analysis_points)):
             point = None
         if point != self._hover_point:
             self._hover_point = point
@@ -266,32 +371,16 @@ class BoardWidget(QtWidgets.QWidget):
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event: QtCore.QEvent) -> None:
-        self._hover_point = None
-        self._preview_target_opacity = 0.0
-        if self._motion_level != "off":
-            self._start_interaction_animation()
-        else:
-            self._preview_opacity = 0.0
-        self.update()
+        if self._touch_point is None:
+            self._clear_pointer()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._clear_pointer()
             point = self._point_at(event.position())
             if point is not None:
-                if self.previewing_variation:
-                    return
-                if not self._markup_mode and any((hint.x, hint.y) == point for hint in self._analysis_points):
-                    x, y = point
-                    self.candidateClicked.emit(f"{'ABCDEFGHJKLMNOPQRSTUVWXYZ'[x]}{self._game.size - y}")
-                    return
-                if self._markup_mode:
-                    mode = self._markup_mode
-                    if mode not in ("line", "arrow"):
-                        self.set_markup_mode("")
-                    self.markupRequested.emit(point[0], point[1], mode)
-                else:
-                    self.point_clicked.emit(*point)
+                self._activate_point(point)
         super().mousePressEvent(event)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
@@ -339,15 +428,6 @@ class BoardWidget(QtWidgets.QWidget):
         painter.setOpacity(self._material_strength / 100.0)
         painter.drawImage(surface, board_texture(self._board_material))
         painter.setOpacity(1.0)
-        if self._ownership_size == self._game.size and len(self._ownership) == self._game.size ** 2:
-            for index, ownership in enumerate(self._ownership):
-                x, y = index % self._game.size, index // self._game.size
-                center = QtCore.QPointF(left + x * step, top + y * step)
-                strength = min(0.42, abs(ownership) * 0.42)
-                color = QtGui.QColor(53, 220, 199, int(strength * 255)) if ownership >= 0 else QtGui.QColor(255, 143, 116, int(strength * 255))
-                painter.setPen(QtCore.Qt.PenStyle.NoPen)
-                painter.setBrush(color)
-                painter.drawEllipse(center, step * 0.27, step * 0.27)
         if self._board_material in ("starfield", "night_sky"):
             self._draw_animated_sky(painter, surface)
         last = left + (self._game.size - 1) * step
@@ -366,7 +446,26 @@ class BoardWidget(QtWidgets.QWidget):
             painter.drawLine(QtCore.QPointF(left, top + offset), QtCore.QPointF(last, top + offset))
 
         self._draw_star_points(painter, left, top, step)
+        if self._ownership_size == self._game.size and len(self._ownership) == self._game.size ** 2:
+            painter.save()
+            for index, owner in enumerate(self._ownership):
+                x, y = index % self._game.size, index // self._game.size
+                if abs(owner) <= 0.2 or self._game.board[y][x]:
+                    continue
+                side = step * (0.13 + 0.22 * min(1, abs(owner)))
+                painter.setBrush(QtGui.QColor("#fff9ed" if owner > 0 else "#202a37"))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#202a37" if owner > 0 else "#fff9ed"), max(1, step * .04)))
+                painter.drawRect(QtCore.QRectF(left + x*step - side/2, top + y*step - side/2, side, side))
+            painter.restore()
         self._draw_analysis_points(painter, left, top, step)
+        if self._touch_point is not None and self._preview_opacity:
+            x, y = self._touch_point
+            painter.save()
+            for color, width in (("#f5ffff", 3.5), ("#067a82", 1.8)):
+                painter.setPen(QtGui.QPen(QtGui.QColor(color), width))
+                painter.drawLine(QtCore.QPointF(left, top + y*step), QtCore.QPointF(last, top + y*step))
+                painter.drawLine(QtCore.QPointF(left + x*step, top), QtCore.QPointF(left + x*step, bottom))
+            painter.restore()
         diameter = step * 0.88
         for y, row in enumerate(self._game.board):
             for x, color in enumerate(row):

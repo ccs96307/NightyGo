@@ -414,7 +414,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ))
         if self._qml_workspace.rootObject() is not None:
             quick_board = self._qml_workspace.rootObject()
-            quick_board.playRequested.connect(self._play_at)
+            self._board.bind_quick_board(self._qml_workspace)
             quick_board.candidateRequested.connect(self._preview_candidate)
             self._board.candidatesChanged.connect(lambda points: quick_board.setProperty("candidates", points))
         self._workspace_stack.addWidget(self._qml_workspace)
@@ -1239,9 +1239,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _ownership_updated(self, values: tuple[float, ...]) -> None:
         if self._reviewing or self._analysis_restart_pending or not self._analysis_requested:
             return
-        self._latest_ownership = values
+        if len(values) != self.game.size ** 2:
+            return
+        # GTP uses the player to move. Both renderers expect white-positive.
+        self._latest_ownership = values if self.game.to_play == WHITE else tuple(-v for v in values)
+        self._show_ownership.setEnabled(True)
         if self._show_ownership.isChecked() and not self._pv:
-            self._board.set_ownership(values, self.game.size)
+            self._board.set_ownership(self._latest_ownership, self.game.size)
 
     def _set_review_controls(self, active: bool) -> None:
         self._review_stop_button.setEnabled(active)
@@ -1888,6 +1892,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_summary.setText(self._t("Analysis not available for this move"))
         self._board.set_candidate_hints([])
         self._latest_ownership = ()
+        self._show_ownership.setEnabled(False)
         self._board.set_ownership((), 0)
         self._board.set_markup(self._controller.current_node.properties)
         self._board.set_game(self.game)

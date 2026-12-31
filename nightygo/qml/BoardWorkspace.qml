@@ -5,6 +5,14 @@ Rectangle {
     signal playRequested(int x, int y)
     signal candidateRequested(string vertex)
     property var candidates: []
+    property var ownership: []
+    property var touchPoint: []
+    onOwnershipChanged: board.requestPaint()
+    onTouchPointChanged: {
+        hoverX = touchPoint.length ? touchPoint[0] : -1
+        hoverY = touchPoint.length ? touchPoint[1] : -1
+        board.requestPaint()
+    }
     onCandidatesChanged: board.requestPaint()
     color: root.lightTheme ? "#e9eef3" : "#0b1018"
     gradient: Gradient {
@@ -126,9 +134,26 @@ Rectangle {
             for (const x of stars) for (const y of stars) {
                 ctx.beginPath(); ctx.arc(margin + x * step, margin + y * step, step * 0.09, 0, Math.PI * 2); ctx.fill()
             }
+            if (root.touchPoint.length && !root.previewRows.length) {
+                const px = margin + step * root.touchPoint[0], py = margin + step * root.touchPoint[1]
+                for (const width of [3.5, 1.8]) {
+                    ctx.strokeStyle = width > 2 ? "#f5ffff" : "#067a82"
+                    ctx.lineWidth = width
+                    ctx.beginPath(); ctx.moveTo(px, margin); ctx.lineTo(px, side-margin)
+                    ctx.moveTo(margin, py); ctx.lineTo(side-margin, py); ctx.stroke()
+                }
+            }
             for (let y = 0; y < root.boardSize; ++y) for (let x = 0; x < root.boardSize; ++x) {
                 const color = root.rows.length ? root.rows[y][x] : 0
                 const cx = margin + x * step, cy = margin + y * step, radius = step * 0.44
+                const owner = root.ownership[y * root.boardSize + x]
+                if (!root.previewRows.length && !color && Math.abs(owner) > .2) {
+                    const s = step * (.13 + .22 * Math.abs(owner))
+                    ctx.fillStyle = owner > 0 ? "#fff9ed" : "#202a37"
+                    ctx.strokeStyle = owner > 0 ? "#202a37" : "#fff9ed"
+                    ctx.lineWidth = Math.max(1, step*.04)
+                    ctx.fillRect(cx-s/2,cy-s/2,s,s); ctx.strokeRect(cx-s/2,cy-s/2,s,s)
+                }
                 if (!color && !root.previewRows.length && x === root.hoverX && y === root.hoverY) {
                     ctx.globalAlpha = 0.48
                     ctx.fillStyle = root.controller && root.controller.toPlay === 1 ? "#17191d" : "#faf9f4"

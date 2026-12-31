@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -324,6 +326,60 @@ class GtpEngine(QtCore.QObject):
             return None
         return self.send_command(f"genmove {normalized}")
 
+    def request_search(
+        self, color: str, *, max_visits: int | None = None,
+        max_time: float | None = None, include_analysis: bool = False,
+    ) -> int | None:
+        """Queue one non-playing KataGo search after any pending board sync.
+
+        Return the search command ID, not the setup ID. Optional limits (time
+        in seconds) are scoped to this request. With include_analysis, KataGo
+        also streams metrics and replies with 'play <vertex>' instead of '<vertex>'.
+        """
+        if self._status != self.READY or any(
+            cmd.tag == "search" for cmd in (*self._inflight.values(), *self._queue)
+        ):
+            self.errorOccurred.emit("The GTP engine is not ready for search")
+            return None
+        normalized = color.upper()
+        if normalized not in ("B", "W"):
+            self.errorOccurred.emit(f"Invalid GTP color: {color}")
+            return None
+        limits = {}
+        if max_visits is not None:
+            if type(max_visits) is not int or not 0 < max_visits < 2**63:
+                self.errorOccurred.emit("Invalid search visit limit")
+                return None
+            limits["maxVisits"] = max_visits
+        if max_time is not None:
+            if type(max_time) not in (int, float) or not 0 < max_time <= 1e20:
+                self.errorOccurred.emit("Invalid search time limit")
+                return None
+            limits["maxTime"] = max_time
+        if limits:
+            self._enqueue("kata-get-params", tag="search_read")
+            self._enqueue("kata-set-params " + json.dumps(limits, separators=(",", ":")), tag="search_set")
+        command = f"kata-search {normalized}"
+        if include_analysis:
+            command = f"kata-search_analyze {normalized} 50 rootInfo true ownership true"
+        return self._enqueue(command, tag="search")
+
+    def _schedule_search_restore(self, response: str) -> bool:
+        """Place the engine's original budget immediately after this search."""
+        try:
+            params = json.loads(response)
+            budget = {key: params[key] for key in ("maxVisits", "maxTime")}
+            if any(type(v) not in (int, float) or not math.isfinite(v) for v in budget.values()):
+                return False
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            return False
+        for index, command in enumerate(self._queue):
+            if command.tag == "search":
+                restore = "kata-set-params " + json.dumps(budget, separators=(",", ":"))
+                self._queue.insert(index + 1, self._new_command(restore, "search_restore"))
+                return True
+        return False
+
     def start_analysis(self, color: str = "B", interval_ms: int = 500) -> int | None:
         """Start KataGo's streaming analysis command."""
         if self._status != self.READY:
@@ -429,7 +485,11 @@ class GtpEngine(QtCore.QObject):
             self._active_id = None
         response_body = "\n".join(([first_line] if first_line else []) + lines[1:]).strip()
         logger.debug("GTP <- id=%d success=%s %s", command_id, success == "=", response_body)
-        self.responseReceived.emit(command_id, command.text if command else "", response_body)
+        # Internal budget replies must be checked before a listener can start
+        # the next command. A rejected search is not a vertex to play.
+        if (not command or not command.tag.startswith("search")
+                or (command.tag == "search" and success == "=")):
+            self.responseReceived.emit(command_id, command.text if command else "", response_body)
         self._handle_command_response(command, success == "=", response_body)
         self._send_next()
 
@@ -438,12 +498,20 @@ class GtpEngine(QtCore.QObject):
     ) -> None:
         if command is None:
             return
+        if command.tag == "search_read" and success and not self._schedule_search_restore(response):
+            success = False
+            response = "KataGo did not return a valid search budget"
         if not success:
             message = response or f"Engine rejected command: {command.text}"
             logger.warning("GTP command failed: %s: %s", command.text, message)
             self.errorOccurred.emit(message)
-            if command.tag.startswith("sync") and command.command_id >= self._sync_first_id:
-                self._queue = deque(c for c in self._queue if not c.tag.startswith("sync") and c.tag != "analysis")
+            if command.tag.startswith("search") or (
+                command.tag.startswith("sync") and command.command_id >= self._sync_first_id
+            ):
+                self._queue = deque(
+                    c for c in self._queue if not c.tag.startswith("sync")
+                    and c.tag not in {"analysis", "search_read", "search_set", "search"}
+                )
                 self._synced = self._sync_target = None
                 self.positionFailed.emit(message)
                 self._set_status(self.READY)

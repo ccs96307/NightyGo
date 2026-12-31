@@ -1,0 +1,124 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -23,4 +23,5 @@
+ // ============================================================================
+
++#include <map>
+ #include "../neuralnet/nninterface.h"
+ #include "../neuralnet/nninputs.h"
+@@ -69,4 +70,17 @@
+ #ifdef __EMSCRIPTEN__
+ #include <emscripten.h>
++// Exactly one in-flight eval per NightyGo worker. Install the resolver
++// synchronously before yielding; resuming via a Promise avoids re-entering
++// the Wasm stack from inside Dawn's own callback.
++EM_ASYNC_JS(void, nightygoAwaitReadback, (), {
++  await new Promise(resolve => { Module['nightygoMapDone'] = resolve; });
++});
++EM_JS(void, nightygoMapReady, (), {
++  const resume = Module['nightygoMapDone'];
++  if (resume) {
++    Module['nightygoMapDone'] = null;
++    resume();
++  }
++});
+ #endif
+
+@@ -529,4 +543,19 @@
+   struct Slot { uint64_t bytes; uint32_t usage; wgpu::Buffer buf; bool inUse; };
+   std::vector<Slot> slots;
++  // Per-handle: no buffer, pipeline or descriptor crosses a device reload.
++  // Keep only the most recent binding set at each dispatch index.
++  struct Bindings {
++    wgpu::ComputePipeline pipeline;
++    std::vector<wgpu::Buffer> buffers;
++    wgpu::BindGroup group;
++    bool matches(const wgpu::ComputePipeline& p, const std::vector<wgpu::Buffer>& b) const {
++      if(pipeline.Get() != p.Get() || buffers.size() != b.size()) return false;
++      for(size_t i = 0; i < b.size(); ++i)
++        if(buffers[i].Get() != b[i].Get()) return false;
++      return true;
++    }
++  };
++  std::vector<Bindings> bindings;
++  std::map<std::string,wgpu::Buffer> constants;
+   // GPU-written activations can be overwritten after the block's residual
+   // add. CPU uploads and uniforms must survive until the queue is submitted.
+@@ -606,4 +635,18 @@
+   wgpu::Buffer buf;
+   if(tlPool != nullptr) {
++    // All scalar uniform records are immutable and keyed by exact bytes.
++    // Bound this table even when board dimensions or batch sizes change.
++    const std::string key(reinterpret_cast<const char*>(&value), sizeof(T));
++    auto& cache = tlPool->constants;
++    auto it = cache.find(key);
++    if(it != cache.end()) return it->second;
++    if(cache.size() < 256) {
++      wgpu::BufferDescriptor d{};
++      d.size = sizeof(T); d.usage = usage;
++      buf = ctx->device.CreateBuffer(&d);
++      ctx->queue.WriteBuffer(buf, 0, &value, sizeof(T));
++      cache.emplace(key, buf);
++      return buf;
++    }
+     buf = tlPool->get(sizeof(T), usage);
+   } else {
+@@ -720,13 +763,25 @@
+       throw StringError(string("WebGPU dispatch exceeds the adapter workgroup limit: ") + entryPoint);
+     wgpu::ComputePipeline pipeline = ctx->getPipeline(entryPoint, tlForceF32);
+-    std::vector<wgpu::BindGroupEntry> entries(binds.size());
+-    for(size_t i = 0; i < binds.size(); i++) {
+-      entries[i].binding = (uint32_t)i; entries[i].buffer = binds[i];
+-      entries[i].offset = 0; entries[i].size = binds[i].GetSize();
++    BufferPool::Bindings* cached = nullptr;
++    if(tlPool && keepAlive.size() < 2048) {
++      auto& bindings = tlPool->bindings;
++      if(bindings.size() <= keepAlive.size()) bindings.emplace_back();
++      cached = &bindings[keepAlive.size()];
+     }
+-    wgpu::BindGroupDescriptor bgDesc{};
+-    bgDesc.layout = pipeline.GetBindGroupLayout(0);
+-    bgDesc.entryCount = entries.size(); bgDesc.entries = entries.data();
+-    wgpu::BindGroup bindGroup = ctx->device.CreateBindGroup(&bgDesc);
++    wgpu::BindGroup bindGroup;
++    if(cached && cached->matches(pipeline, binds)) {
++      bindGroup = cached->group;
++    } else {
++      std::vector<wgpu::BindGroupEntry> entries(binds.size());
++      for(size_t i = 0; i < binds.size(); i++) {
++        entries[i].binding = (uint32_t)i; entries[i].buffer = binds[i];
++        entries[i].offset = 0; entries[i].size = binds[i].GetSize();
++      }
++      wgpu::BindGroupDescriptor bgDesc{};
++      bgDesc.layout = pipeline.GetBindGroupLayout(0);
++      bgDesc.entryCount = entries.size(); bgDesc.entries = entries.data();
++      bindGroup = ctx->device.CreateBindGroup(&bgDesc);
++      if(cached) *cached = {pipeline, binds, bindGroup};
++    }
+     if(kgeTimingHist) gDispatchHist[entryPoint]++;  // tallied; printed once in submitAndReadback
+     if(kgeMultipass) {
+@@ -765,5 +820,5 @@
+     d.size = totalBytes;
+     d.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+-    wgpu::Buffer staging = ctx->device.CreateBuffer(&d);
++    wgpu::Buffer staging = tlPool ? tlPool->get(totalBytes, d.usage) : ctx->device.CreateBuffer(&d);
+     uint64_t off = 0;
+     for(size_t i = 0; i < srcs.size(); i++) { encoder.CopyBufferToBuffer(srcs[i].first, 0, staging, off, rbytes[i]); off += rbytes[i]; }
+@@ -787,6 +842,16 @@
+     std::atomic<bool> done{false}; bool ok = false;
+     staging.MapAsync(wgpu::MapMode::Read, 0, (size_t)totalBytes, KGE_CB_MODE,
+-      [&done,&ok](wgpu::MapAsyncStatus st, wgpu::StringView){ ok = (st==wgpu::MapAsyncStatus::Success); done = true; });
++      [&done,&ok](wgpu::MapAsyncStatus st, wgpu::StringView){
++        ok = (st == wgpu::MapAsyncStatus::Success);
++        done = true;
++#ifdef __EMSCRIPTEN__
++        nightygoMapReady();
++#endif
++      });
++#ifdef __EMSCRIPTEN__
++    if(!done) nightygoAwaitReadback();
++#else
+     wgPump(done);
++#endif
+     if(!ok) throw StringError("WebGPU backend: coalesced readback MapAsync failed.");
+     const char* base = (const char*)staging.GetConstMappedRange(0, (size_t)totalBytes);

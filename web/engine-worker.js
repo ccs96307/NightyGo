@@ -90,7 +90,21 @@ async function evaluateMoves({moves,toPlay,komi,rules,handicap}) {
     for (const ptr of [policy, value, owner]) moduleInstance._free(ptr);
   }
 }
-const yieldToWorker = () => new Promise(resolve => setTimeout(resolve, 0));
+// A scheduler.yield() continuation can outrank incoming cancellation
+// messages indefinitely on CPU-only searches. Use ordinary posted tasks,
+// not priority continuations or a chain of clamped timers. The worker
+// serializes requests; at most one playout loop is awaiting a task.
+const tickChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+function yieldToWorker() {
+  return new Promise(resolve => {
+    if (!tickChannel) return setTimeout(resolve, 0);
+    tickChannel.port1.onmessage = () => {
+      tickChannel.port1.onmessage = null;
+      resolve();
+    };
+    tickChannel.port2.postMessage(null);
+  });
+}
 const GTP_COLUMNS = 'ABCDEFGHJKLMNOPQRSTUVWXYZ';
 
 function boardLocation(vertex) {

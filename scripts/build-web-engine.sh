@@ -32,12 +32,35 @@ if ! cmp -s "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"; then
   fi
   cp "$patch_dir/$source_file" "$SOURCE_DIR/$source_file"
 fi
-# Apply the GPU fixes and enable the upstream NN and search sources in one worker.
-for engine_patch in "$ROOT/scripts/katago-browser-weights.patch" "$ROOT/scripts/katago-browser-gpu-limits.patch" "$ROOT/scripts/katago-browser-single-worker.patch" "$ROOT/scripts/katago-browser-transformer.patch"; do
-  if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
-    git -C "$SOURCE_DIR" apply "$engine_patch"
-  fi
+# The readback patch overlaps the limits/transformer patches. As above,
+# accept only a pristine checkout or a known intermediate patch revision.
+gpu_files=(cpp/neuralnet/webgpubackend.cpp cpp/neuralnet/webgpukernels.cpp)
+mkdir -p "$patch_dir/cpp/neuralnet"
+for file in "${gpu_files[@]}"; do
+  git -C "$SOURCE_DIR" show "$KATAGO_REF:$file" > "$patch_dir/$file"
 done
+same_gpu_source() {
+  local file
+  for file in "${gpu_files[@]}"; do
+    cmp -s "$patch_dir/$file" "$SOURCE_DIR/$file" || return 1
+  done
+}
+known_revision=0
+for step in weights gpu-limits transformer readback; do
+  if same_gpu_source; then known_revision=1; fi
+  (cd "$patch_dir" && patch --batch --fuzz=0 --silent -p1 < "$ROOT/scripts/katago-browser-$step.patch")
+done
+if ! same_gpu_source; then
+  if [[ "$known_revision" != 1 ]]; then
+    echo 'Unknown WebGPU changes; use a clean KATAGO_WEBGPU_DIR.' >&2
+    exit 2
+  fi
+  for file in "${gpu_files[@]}"; do cp "$patch_dir/$file" "$SOURCE_DIR/$file"; done
+fi
+engine_patch="$ROOT/scripts/katago-browser-single-worker.patch"
+if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
+  git -C "$SOURCE_DIR" apply "$engine_patch"
+fi
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
 cp "$ROOT/scripts/katago-browser-kata-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-kata-search.inc"

@@ -8,7 +8,7 @@ from nightygo.i18n import translate
 
 
 class AnalysisGraph(QtWidgets.QWidget):
-    """Draw per-move win rates from Black's perspective."""
+    """Draw per-move win rates from White's perspective."""
 
     move_selected = QtCore.Signal(int)
 
@@ -46,25 +46,31 @@ class AnalysisGraph(QtWidgets.QWidget):
         self._current_move = move
         self.update()
 
+    def _plot_rect(self) -> QtCore.QRect:
+        return self.rect().adjusted(42, 10, -10, -22)
+
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.LeftButton and self._points:
-            first = self._points[0][0]
-            last = max(first + 1, self._points[-1][0])
-            rect = self.rect().adjusted(30, 10, -10, -22)
-            move = round(first + (event.position().x() - rect.left()) / max(1, rect.width()) * (last - first))
-            move = min(last, max(first, move))
+            first, last = self._points[0][0], self._points[-1][0]
+            rect = self._plot_rect()
+            target = first + (event.position().x() - rect.left()) / max(1, rect.width()) * (last - first)
+            move, _ = min(self._points, key=lambda point: abs(point[0] - target))
             self.move_selected.emit(move)
         super().mousePressEvent(event)
 
     def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(30, 10, -10, -22)
+        rect = self._plot_rect()
         dark = self._theme not in ("Warm light", "Mimi Mode")
         panel = QtGui.QColor("#0f1722" if dark else "#f4f7fa")
         guide = QtGui.QColor("#2b3848" if dark else "#d7e0e9")
         label = QtGui.QColor("#98a8bc" if dark else "#68788b")
+        trace = QtGui.QColor("#63dfc6" if dark else "#00766b")
+        dot = QtGui.QColor("#e6f1ff" if dark else "#17496a")
+        cursor = QtGui.QColor("#ffd166" if dark else "#a73c05")
         if self._theme == "Mimi Mode":
+            trace, dot = QtGui.QColor("#bf4b13"), QtGui.QColor("#763c24")
             panel, guide, label = map(QtGui.QColor, ("#fff7ef", "#e5c2a9", "#785545"))
         painter.fillRect(self.rect(), panel)
         painter.setFont(QtGui.QFont(painter.font().family(), max(8, round(self._font_size * 0.58))))
@@ -73,7 +79,7 @@ class AnalysisGraph(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(guide, 1, QtCore.Qt.PenStyle.DashLine))
             painter.drawLine(QtCore.QPointF(rect.left(), y), QtCore.QPointF(rect.right(), y))
             painter.setPen(label)
-            painter.drawText(QtCore.QRectF(0, y - 8, 25, 16), QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, f"{int(value * 100)}%")
+            painter.drawText(QtCore.QRectF(0, y - 8, 38, 16), QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, f"{int(value * 100)}%")
         painter.setPen(label)
         painter.drawText(QtCore.QRectF(rect.left(), rect.bottom() + 4, 70, 16), QtCore.Qt.AlignmentFlag.AlignLeft, translate("Move", self._language))
         if not self._points:
@@ -81,32 +87,30 @@ class AnalysisGraph(QtWidgets.QWidget):
             painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, translate("Run a game review to build the graph", self._language))
             painter.end()
             return
-        first_move = self._points[0][0]
-        last_move = max(first_move + 1, self._points[-1][0])
+        first, last = self._points[0][0], self._points[-1][0]
         path = QtGui.QPainterPath()
-        for index, (move, winrate) in enumerate(self._points):
-            x = rect.left() + (move - first_move) / (last_move - first_move) * rect.width()
+        points = {}
+        for move, winrate in self._points:
+            fraction = (move - first) / (last - first) if first != last else 0.5
+            x = rect.left() + fraction * rect.width()
             y = rect.bottom() - min(1.0, max(0.0, winrate)) * rect.height()
             point = QtCore.QPointF(x, y)
-            if index == 0:
-                path.moveTo(point)
-            else:
+            if points:
                 path.lineTo(point)
-        painter.setPen(QtGui.QPen(QtGui.QColor("#63dfc6"), 2.5))
+            else:
+                path.moveTo(point)
+            points[move] = point
+        painter.setPen(QtGui.QPen(trace, 2.5))
         painter.drawPath(path)
-        painter.setBrush(QtGui.QColor("#e6f1ff"))
+        painter.setBrush(dot)
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        for move, winrate in self._points:
-            x = rect.left() + (move - first_move) / (last_move - first_move) * rect.width()
-            y = rect.bottom() - min(1.0, max(0.0, winrate)) * rect.height()
-            painter.drawEllipse(QtCore.QPointF(x, y), 2.1, 2.1)
-        if self._current_move is not None:
-            selected = min(self._points, key=lambda item: abs(item[0] - self._current_move))
-            x = rect.left() + (selected[0] - first_move) / (last_move - first_move) * rect.width()
-            y = rect.bottom() - min(1.0, max(0.0, selected[1])) * rect.height()
-            painter.setPen(QtGui.QPen(QtGui.QColor("#ffd166"), 1.5, QtCore.Qt.PenStyle.DashLine))
-            painter.drawLine(QtCore.QPointF(x, rect.top()), QtCore.QPointF(x, rect.bottom()))
-            painter.setBrush(QtGui.QColor("#ffd166"))
-            painter.setPen(QtGui.QPen(QtGui.QColor("#0f1722"), 1.5))
-            painter.drawEllipse(QtCore.QPointF(x, y), 5, 5)
+        for point in points.values():
+            painter.drawEllipse(point, 2.1, 2.1)
+        if self._current_move in points:
+            selected = points[self._current_move]
+            painter.setPen(QtGui.QPen(cursor, 1.5, QtCore.Qt.PenStyle.DashLine))
+            painter.drawLine(QtCore.QPointF(selected.x(), rect.top()), QtCore.QPointF(selected.x(), rect.bottom()))
+            painter.setBrush(cursor)
+            painter.setPen(QtGui.QPen(panel, 1.5))
+            painter.drawEllipse(selected, 5, 5)
         painter.end()

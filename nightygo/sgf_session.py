@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from nightygo.model import BLACK, WHITE, GoGame, Move
 from nightygo.sgf import SgfError, SgfNode
 
@@ -98,6 +100,19 @@ class SgfGameSession:
         self.game = self._rebuild_game(self.path, rules=value)
 
     def _rebuild_game(self, path: list[SgfNode], rules: str | None = None) -> GoGame:
+        game = self._initial_game(rules)
+        for node in path:
+            self._apply_node(game, node)
+        return game
+
+    def iter_positions(self, path: list[SgfNode]) -> Iterator[tuple[SgfNode, GoGame]]:
+        """Replay a line once, yielding the same evolving game after each node."""
+        game = self._initial_game()
+        for node in path:
+            self._apply_node(game, node)
+            yield node, game
+
+    def _initial_game(self, rules: str | None = None) -> GoGame:
         size = _board_size(self.root)
         game = GoGame(size=size, rules=(self.root.values("RU") or [""])[0] if rules is None else rules)
         handicap = self.root.values("HA")
@@ -107,27 +122,29 @@ class SgfGameSession:
                     game.set_player_to_play(WHITE)
             except ValueError as error:
                 raise SgfError(f"Invalid handicap: {handicap[0]!r}") from error
-        for node in path:
-            self._apply_setup(game, node)
-            player_to_play = node.values("PL")
-            if player_to_play:
-                game.set_player_to_play(_color_from_sgf(player_to_play[0]))
-            move_color = "B" if node.values("B") else "W" if node.values("W") else None
-            if node.values("B") and node.values("W"):
-                raise SgfError("A node cannot contain both B and W moves")
-            if move_color is None:
-                continue
-            move_value = node.values(move_color)[0]
-            game.set_player_to_play(_color_from_sgf(move_color))
-            try:
-                if move_value == "" or (move_value == "tt" and size <= 19):
-                    game.pass_turn()
-                else:
-                    x, y = _decode_point(move_value, size)
-                    game.play(x, y)
-            except (ValueError, IndexError) as error:
-                raise SgfError(f"Invalid {move_color} move {move_value!r}") from error
         return game
+
+    def _apply_node(self, game: GoGame, node: SgfNode) -> None:
+        size = game.size
+        self._apply_setup(game, node)
+        player_to_play = node.values("PL")
+        if player_to_play:
+            game.set_player_to_play(_color_from_sgf(player_to_play[0]))
+        move_color = "B" if node.values("B") else "W" if node.values("W") else None
+        if node.values("B") and node.values("W"):
+            raise SgfError("A node cannot contain both B and W moves")
+        if move_color is None:
+            return
+        move_value = node.values(move_color)[0]
+        game.set_player_to_play(_color_from_sgf(move_color))
+        try:
+            if move_value == "" or (move_value == "tt" and size <= 19):
+                game.pass_turn()
+            else:
+                x, y = _decode_point(move_value, size)
+                game.play(x, y)
+        except (ValueError, IndexError) as error:
+            raise SgfError(f"Invalid {move_color} move {move_value!r}") from error
 
     @staticmethod
     def _apply_setup(game: GoGame, node: SgfNode) -> None:

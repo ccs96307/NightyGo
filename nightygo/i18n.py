@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6 import QtCore, QtWidgets
 
 from .ai_profile_i18n import PROFILE_ROWS
+from .review_i18n import ROWS as REVIEW_ROWS
 
 LANGUAGES = {
     "en": "English",
@@ -349,7 +350,7 @@ _ROWS = (
     ("Stopping KataGo before closing…", "Stopping KataGo before closing…", "關閉前正在停止 KataGo…", "关闭前正在停止 KataGo…", "終了前にKataGoを停止中…", "닫기 전에 KataGo를 중지하는 중…"),
 )
 
-TRANSLATIONS = {row[0]: dict(zip(LANGUAGES, row[1:])) for row in (*_ROWS, *PROFILE_ROWS)}
+TRANSLATIONS = {row[0]: dict(zip(LANGUAGES, row[1:])) for row in (*_ROWS, *PROFILE_ROWS, *REVIEW_ROWS)}
 _REVERSE = {
     (language, translated): source
     for source, values in TRANSLATIONS.items()

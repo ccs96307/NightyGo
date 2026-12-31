@@ -8,6 +8,7 @@ import {makeRecovery, readRecovery} from './recovery.js';
 import {canPromotePath, editVariation, layoutGameTree, makeRoot, parseSgf, parseSgfBytes, serializeSgf, variationMoveCounts} from "./sgf-core.js";
 import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js";
 import {APP_VERSION} from './version.js';
+import {requestGpuAdapter} from './gpu-probe.js';
 import {estimateRulePosition} from "./go-rules.js";
 const BLACK = 1, WHITE = 2;
 const $ = (selector) => document.querySelector(selector);
@@ -1667,7 +1668,31 @@ function playSound(which){if(which==='off')return;const source=({meow:'assets/so
 function playCapture(count){if(!count)return;if(isCatSound()){const cries=count===1?1:count<=3?2:count<=7?3:4;for(let i=0;i<cries;i++)setTimeout(()=>{const audio=new Audio('assets/sounds/cat_capture_yowl.mp3');audio.volume=Math.max(.25,.5-i*.06);audio.play().catch(()=>{})},i*330);return}const key=count===1?'capture_single':count<=3?'capture_small_group':count<=7?'capture_group':'capture_large_group';const a=new Audio(`assets/sounds/${key}.wav`);a.volume=.55;a.play().catch(()=>{})}
 let toastTimer;function toast(message,duration=2300){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),duration)}
 function refreshGpuLanguage(){const tag=$('#gpu-status');tag.className='status-tag';if(engineReady){tag.textContent=tr(modelBackendGpu?'engineWebGpu':'engineCpu');tag.title=tr(modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu',{version:modelVersion});tag.classList.add('ready');return}if(gpuReason==='checking'){tag.textContent=tr('gpuChecking');tag.title='';return}if(gpuReason==='secure'){tag.textContent=tr('gpuSecureRequired');tag.title=tr('gpuSecureHint');return}if(gpuReason==='unsupported'){tag.textContent=tr('gpuMissing');tag.title=tr('gpuUnsupportedHint');return}if(gpuReason==='missingAdapter'){tag.textContent=tr('gpuAdapterMissing');const platform=(navigator.userAgentData?.platform||navigator.platform||'').toLowerCase();tag.title=platform.includes('linux')&&navigator.userAgent.includes('Chrome')?tr('gpuLinuxAdapterHint'):tr('gpuAdapterHint');return}if(gpuReason==='error'){tag.textContent=tr('gpuMissing');tag.title=tr('gpuAdapterErrorHint',{error:gpuError});return}tag.textContent=tr('gpuAvailable');tag.classList.add('ready');tag.title=tr('enginePending')}
-async function checkGpu(){gpuReason='checking';gpuState='unknown';refreshGpuLanguage();if(!globalThis.isSecureContext){gpuState='unavailable';gpuReason='secure';refreshGpuLanguage();refreshAiSetup();return}if(!navigator.gpu){gpuState='unavailable';gpuReason='unsupported';refreshGpuLanguage();refreshAiSetup();return}try{const adapter=await navigator.gpu.requestAdapter();if(!adapter){gpuState='unavailable';gpuReason='missingAdapter';refreshGpuLanguage();refreshAiSetup();return}gpuState='available';gpuReason='available';refreshGpuLanguage();refreshAiSetup()}catch(error){gpuState='unavailable';gpuReason='error';gpuError=error.message||String(error);refreshGpuLanguage();refreshAiSetup()}}
+let gpuCheckId = 0;
+async function checkGpu() {
+  const id = ++gpuCheckId;
+  gpuReason = 'checking';
+  gpuState = 'unknown';
+  gpuError = '';
+  refreshGpuLanguage();
+  let reason;
+  if (!globalThis.isSecureContext) reason = 'secure';
+  else if (!navigator.gpu) reason = 'unsupported';
+  else {
+    try {
+      reason = await requestGpuAdapter(navigator.gpu) ? 'available' : 'missingAdapter';
+    } catch (error) {
+      if (id !== gpuCheckId) return;
+      reason = 'error';
+      gpuError = error.message || String(error);
+    }
+  }
+  if (id !== gpuCheckId) return;
+  gpuReason = engineReady && modelBackendGpu ? 'available' : reason;
+  gpuState = gpuReason === 'available' ? 'available' : 'unavailable';
+  refreshGpuLanguage();
+  refreshAiSetup();
+}
 function applyInterfaceTheme(theme) {
   document.documentElement.dataset.theme = theme;
   document.body.classList.toggle('light', theme === 'light');

@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {basename} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright-core';
+import {requestGpuAdapter} from '../../web/gpu-probe.js';
 import {b6,b11,readPosition,canonicalRules} from './parity-fixture.mjs';
 
 const {values} = parseArgs({options:{
@@ -38,7 +39,7 @@ if (served) {
   await new Promise(resolve => modelServer.listen(0,'127.0.0.1',resolve));
   modelUrl = 'http://127.0.0.1:'+modelServer.address().port+'/model';
 }
-const browser=await chromium.launch({channel:'chrome',args:values.cpu?
+const browser=await chromium.launch({headless:true,channel:'chrome',args:values.cpu?
   ['--disable-gpu','--disable-unsafe-webgpu']:
   ['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface']});
 try {
@@ -46,6 +47,16 @@ try {
   page.on('console',msg=>{if(msg.type()==='error')console.error('Chrome:',msg.text());});
   await page.exposeFunction('report',message=>console.error(message));
   await page.goto(values.url);
+  // Run the same retry policy even against earlier deployments without gpu-probe.js.
+  const device = values.cpu ? {backend:'WASM CPU'} : await requestGpuAdapter({
+    requestAdapter: options => page.evaluate(async options => {
+      const adapter = await navigator.gpu?.requestAdapter(options);
+      if (!adapter || adapter.info.isFallbackAdapter || /swiftshader|llvmpipe/i.test(adapter.info.description)) return null;
+      const {vendor, architecture, device, description} = adapter.info;
+      return {backend:'WebGPU', vendor, architecture, device, description};
+    }, options),
+  });
+  if (!device) throw Error('A hardware WebGPU adapter is required');
   const result=await page.evaluate(async args=>{
     const {cpu,legacy,probe,visits,moves,toPlay,komi,size,rules}=args;
     const sourceHash=async path=>{
@@ -54,10 +65,7 @@ try {
       return [...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');
     };
     const [workerSha256,glueSha256,wasmSha256]=await Promise.all(['engine-worker.js','assets/engine/kataeval.js','assets/engine/kataeval.wasm'].map(sourceHash));
-    const adapter=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
-    if (!cpu&&(!adapter || adapter.info.isFallbackAdapter || /swiftshader|llvmpipe/i.test(adapter.info.description))) throw Error('A hardware WebGPU adapter is required');
-    const device=cpu ? {backend:'WASM CPU'} : {backend:'WebGPU',vendor:adapter.info.vendor,
-      architecture:adapter.info.architecture,device:adapter.info.device,description:adapter.info.description};
+    const device = args.device;
     const worker=new Worker('engine-worker.js');let serial=0;
     function request(type,payload,onMessage){
       return new Promise((resolve,reject)=>{
@@ -118,7 +126,7 @@ try {
       return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,roundSeconds:(performance.now()-started)/1000,
         root:{visits:data.rootVisits,winrate:data.rootWinrate,scoreLead:data.rootScoreLead},candidates:data.candidates};
     }finally{worker.terminate();}
-  },{checkRaw,handicap,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});
+  },{device,checkRaw,handicap,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});
   const coord=loc=>loc===-1||loc===size*size?'pass':'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%size]+(size-Math.floor(loc/size));
   const {root:rootInfo,candidates,...metadata}=result;
   const snapshot={fixture:position.name,sgfSha256,model:basename(values.model),modelSha256,

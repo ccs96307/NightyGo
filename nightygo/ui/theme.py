@@ -127,6 +127,7 @@ def apply_application_theme(theme: str, font_size: int = 14) -> None:
         QPushButton[variant="primary"] {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {c['accent']}, stop:1 {accent_end}); color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 750; }}
         QPushButton[variant="primary"]:hover {{ background: {c['accent']}; border-color: {c['accent']}; }}
         QPushButton[variant="secondary"] {{ background: transparent; color: {c['accent']}; border-color: {c['accent']}; }}
+        QToolButton[role="panelControl"] {{ padding: 0; min-height: 28px; font-size: 17pt; }}
         QToolButton[variant="quiet"] {{ background: transparent; border-color: transparent; }}
         QLineEdit, QPlainTextEdit, QTextEdit, QListWidget, QTreeWidget, QTreeView, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {c['input']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: 9px; padding: 8px 10px; selection-background-color: {c['accent']}; selection-color: {c['accent_text']}; }}
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QListWidget:focus, QTreeWidget:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {c['accent']}; }}

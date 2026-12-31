@@ -61,6 +61,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_theme(self._ui_theme)
         self._set_font_size(self._font_size)
         self._controller = GameController(self)
+        preferred = str(self._settings.value("board_size", 19))
+        if preferred in ("9", "13"):
+            self._controller.new_game(int(preferred))
         self._controller.stateChanged.connect(self._refresh)
         self._controller.errorOccurred.connect(
             lambda message: self.statusBar().showMessage(message, 5000)
@@ -136,7 +139,7 @@ class MainWindow(QtWidgets.QMainWindow):
         tree_layout.setContentsMargins(0, 0, 0, 0)
         tree_layout.addWidget(self._collection_selector)
         tree_actions = QtWidgets.QHBoxLayout()
-        main_only = QtWidgets.QPushButton("Main line")
+        main_only = QtWidgets.QPushButton("Main line only")
         main_only.setCheckable(True)
         main_only.toggled.connect(self._game_tree.set_main_only)
         fit_tree = QtWidgets.QPushButton("Fit tree")
@@ -156,7 +159,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._engine_progress = QtWidgets.QProgressBar()
         self._engine_progress.setRange(0, 0)
         self._engine_progress.setTextVisible(False)
-        self._engine_progress.setFixedHeight(6)
+        self._engine_progress.setFixedHeight(14)
         self._engine_progress.hide()
         self._profile_summary = QtWidgets.QLabel()
         self._profile_summary.setWordWrap(True)
@@ -167,7 +170,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._candidate_list = QtWidgets.QListWidget()
         self._candidate_list.setIconSize(QtCore.QSize(22, 22))
         self._candidate_list.setWordWrap(True)
-        self._candidate_list.setMinimumHeight(175)
+        self._candidate_list.setMinimumHeight(215)
+        self._candidate_list.hide()
         self._candidate_list.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._candidate_list.itemActivated.connect(
             lambda item: self._preview_candidate(item.data(QtCore.Qt.ItemDataRole.UserRole))
@@ -186,8 +190,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._pv_status.setWordWrap(True)
         pv_column.addWidget(self._pv_status)
         pv_controls = QtWidgets.QHBoxLayout()
-        self._pv_previous = QtWidgets.QPushButton("Previous")
-        self._pv_next = QtWidgets.QPushButton("Next")
+        self._pv_previous = QtWidgets.QPushButton("‹")
+        self._pv_next = QtWidgets.QPushButton("›")
+        for button, label in ((self._pv_previous, "Previous"), (self._pv_next, "Next")):
+            button.setToolTip(label)
+            button.setAccessibleName(label)
         self._pv_previous.clicked.connect(lambda: self._step_preview(-1))
         self._pv_next.clicked.connect(lambda: self._step_preview(1))
         close_pv = QtWidgets.QPushButton("Close preview")
@@ -390,7 +397,6 @@ class MainWindow(QtWidgets.QMainWindow):
         controls.addWidget(self._last_button)
         controls.addWidget(self._variations)
         controls.addStretch(1)
-        controls.addWidget(self._capture_label)
         controls.addWidget(self._undo_button)
         controls.addWidget(self._redo_button)
         controls.addWidget(pass_button)
@@ -405,6 +411,7 @@ class MainWindow(QtWidgets.QMainWindow):
         estimate_row.addWidget(self._territory_toggle)
         estimate_row.addWidget(self._life_toggle)
         estimate_row.addStretch(1)
+        estimate_row.addWidget(self._capture_label)
         controls_column.addLayout(estimate_row)
         self._score_summary = QtWidgets.QLabel()
         self._score_summary.setWordWrap(True)
@@ -415,7 +422,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._territory_toggle.toggled.connect(self._refresh_estimate)
         self._life_toggle.toggled.connect(self._refresh_estimate)
         controls.setSpacing(8)
-        controls_widget.setMinimumHeight(72)
+        controls_column.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetMinimumSize)
         controls_widget.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Expanding,
@@ -456,6 +463,7 @@ class MainWindow(QtWidgets.QMainWindow):
         central_layout = QtWidgets.QVBoxLayout(central_widget)
         central_layout.setContentsMargins(0, 0, 0, 0)
         game_bar = QtWidgets.QHBoxLayout()
+        game_bar.setContentsMargins(12, 0, 8, 0)
         self._game_details = QtWidgets.QLabel()
         self._game_details.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._game_details.setWordWrap(True)
@@ -992,6 +1000,7 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(buttons)
         dialog.resize(540, 660)
         dialog.exec()
+        dialog.deleteLater()
 
     def _select_markup_tool(self, mode: str) -> None:
         self._pending_line_start: tuple[int, int] | None = None
@@ -1279,7 +1288,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_dock.show()
         self._analysis_dock.raise_()
         self._pv_panel.show()
-        self._analysis_scroll.ensureWidgetVisible(self._pv_panel)
+        QtCore.QTimer.singleShot(0, self, lambda: self._analysis_scroll.ensureWidgetVisible(self._pv_panel))
         self._board.previewing_variation = True
         self._board.set_candidate_hints([])
         self._board.set_markup({})
@@ -1387,6 +1396,7 @@ class MainWindow(QtWidgets.QMainWindow):
         hints = []
         role = QtCore.Qt.ItemDataRole.UserRole
         rows = self._candidate_list
+        rows.setVisible(bool(self._analysis_data))
         current = rows.currentItem()
         selected = self._pv_vertex or (current.data(role) if current else None)
         scroll = rows.verticalScrollBar().value()
@@ -1475,6 +1485,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._close_preview()
         self._board.set_candidate_hints([])
         self._candidate_list.clear()
+        self._candidate_list.hide()
         self._analysis_data.clear()
         self._update_callout()
         self._last_root_metrics = None
@@ -1612,6 +1623,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _render_review(self) -> None:
         points = self._review.points if self._review else []
         self._analysis_graph.set_points([(p.move, p.white_winrate) for p in points])
+        self._analysis_graph.setVisible(bool(points))
         self._review_slider.setVisible(bool(points))
         self._review_rate.setVisible(bool(points))
         self._review_findings.clear()
@@ -1802,16 +1814,14 @@ class MainWindow(QtWidgets.QMainWindow):
             preset_selector.addItem(self._t(label), label)
         current_board = str(self._settings.value("board_material", "Night sky"))
         current_stone = str(self._settings.value("stone_material", "Moonstone"))
-        if current_board == "Classic wood" and current_stone == "Traditional" and self._ui_theme == "Warm light":
-            active_preset = "Quiet wood"
-        elif current_board == "Starfield" and current_stone == "Starfield":
-            active_preset = "Aurora night"
-        elif current_board == "Night sky" and current_stone == "Moonstone":
-            active_preset = "Moonlit study"
-        elif (self._ui_theme, current_board, current_stone) == ("Mimi Mode", "Mimi · Cream board", "Mimi · Cat ears"):
-            active_preset = "Mimi Mode"
-        else:
-            active_preset = "Custom"
+        presets = {
+            "Quiet wood": ("Warm light", "Classic wood", "Traditional"),
+            "Aurora night": ("Dark", "Starfield", "Starfield"),
+            "Moonlit study": ("Dark", "Night sky", "Moonstone"),
+            "Mimi Mode": ("Mimi Mode", "Mimi · Cream board", "Mimi · Cat ears"),
+        }
+        active_preset = next((name for name, values in presets.items()
+                              if values == (self._ui_theme, current_board, current_stone)), "Custom")
         preset_selector.setCurrentIndex(preset_selector.findData(active_preset))
         material_strength = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal, dialog)
         material_strength.setRange(25, 100)
@@ -1821,6 +1831,13 @@ class MainWindow(QtWidgets.QMainWindow):
         form = QtWidgets.QFormLayout()
         form.addRow(self._t("Application font size"), font_size)
         form.addRow(self._t("Application theme"), theme_selector)
+        board_size = QtWidgets.QComboBox(dialog)
+        board_size.setObjectName("boardSize")
+        board_size.addItems(["9", "13", "19"])
+        if board_size.findText(str(self.game.size)) < 0:
+            board_size.addItem(str(self.game.size))
+        board_size.setCurrentText(str(self.game.size))
+        form.addRow(self._t("Board size"), board_size)
         form.addRow(self._t("Motion effects"), motion_selector)
         form.addRow(self._t("Go stone placement sound"), sound_row)
         form.addRow(self._t("Board texture"), board_selector)
@@ -1847,27 +1864,23 @@ class MainWindow(QtWidgets.QMainWindow):
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout = QtWidgets.QVBoxLayout(dialog)
-        layout.addLayout(form)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+        scroll = QtWidgets.QScrollArea(dialog)
+        scroll.setWidgetResizable(True)
+        page = QtWidgets.QWidget()
+        page.setLayout(form)
+        scroll.setWidget(page)
+        layout.addWidget(scroll)
+        dialog.resize(740, 680)
         layout.addWidget(preview_hint)
         layout.addWidget(buttons)
 
         def apply_selection(*_args) -> None:
             preset = preset_selector.currentData()
-            if preset == "Quiet wood":
-                theme, board_name, stone_name = "Warm light", "Classic wood", "Traditional"
-            elif preset == "Aurora night":
-                theme, board_name, stone_name = "Dark", "Starfield", "Starfield"
-            elif preset == "Moonlit study":
-                theme, board_name, stone_name = "Dark", "Night sky", "Moonstone"
-            elif preset == "Mimi Mode":
-                theme, board_name, stone_name = "Mimi Mode", "Mimi · Cream board", "Mimi · Cat ears"
-            else:
-                theme = board_name = stone_name = None
-            if preset != "Custom" and getattr(apply_selection, "preset_applied", None) != preset:
-                apply_selection.preset_applied = preset
-                theme_selector.setCurrentIndex(theme_selector.findData(theme))
-                board_selector.setCurrentIndex(board_selector.findData(board_name))
-                stone_selector.setCurrentIndex(stone_selector.findData(stone_name))
+            selections = (theme_selector.currentData(), board_selector.currentData(), stone_selector.currentData())
+            if preset != "Custom" and presets.get(preset) != selections:
+                with QtCore.QSignalBlocker(preset_selector):
+                    preset_selector.setCurrentIndex(0)
             self._apply_preferences_preview(
                 font_size.value(),
                 theme_selector.currentData() or original[1],
@@ -1879,6 +1892,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 performance_overlay.isChecked(),
             )
 
+        def select_preset(_index) -> None:
+            values = presets.get(preset_selector.currentData())
+            if values:
+                for selector, value in zip((theme_selector, board_selector, stone_selector), values):
+                    with QtCore.QSignalBlocker(selector):
+                        selector.setCurrentIndex(selector.findData(value))
+                update_stone_previews()
+            apply_selection()
+
+        preset_selector.currentIndexChanged.connect(select_preset)
         for control, signal in (
             (font_size, font_size.valueChanged),
             (theme_selector, theme_selector.currentIndexChanged),
@@ -1886,7 +1909,6 @@ class MainWindow(QtWidgets.QMainWindow):
             (sound_selector, sound_selector.currentIndexChanged),
             (board_selector, board_selector.currentIndexChanged),
             (stone_selector, stone_selector.currentIndexChanged),
-            (preset_selector, preset_selector.currentIndexChanged),
             (material_strength, material_strength.valueChanged),
             (performance_overlay, performance_overlay.toggled),
         ):
@@ -1895,7 +1917,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             self._apply_preferences_preview(*original)
+            dialog.deleteLater()
             return
+
+        next_size = int(board_size.currentText())
+        if next_size != self.game.size:
+            if not self._confirm_discard_changes():
+                self._apply_preferences_preview(*original)
+                dialog.deleteLater()
+                return
+            self._settings.setValue("board_size", next_size)
+            self._controller.new_game(next_size)
 
         size = font_size.value()
         theme = theme_selector.currentData()
@@ -1919,6 +1951,7 @@ class MainWindow(QtWidgets.QMainWindow):
             size, theme, selected_motion, selected_sound, selected_board, selected_stones,
             selected_strength, show_performance
         )
+        dialog.deleteLater()
         logger.info(
             "Preferences updated: font=%d pt, board=%s, stones=%s, motion=%s, sound=%s",
             size,
@@ -2142,6 +2175,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._update_callout()
             self._last_root_metrics = None
             self._candidate_list.clear()
+            self._candidate_list.hide()
             self._analysis_summary.setText(self._t("Analysis not available for this move"))
             self._board.set_candidate_hints([])
             self._latest_ownership = ()

@@ -107,6 +107,37 @@ class DesktopActions(TestCase):
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
 
+    def test_preferences_preview_cancel_commit_and_safe_size_change(self):
+        w = self.window
+        original = w._ui_theme
+        result = QtWidgets.QDialog.DialogCode
+
+        def choose(dialog):
+            combos = dialog.findChildren(QtWidgets.QComboBox)
+            themes = next(c for c in combos if c.findData("High contrast") >= 0)
+            themes.setCurrentIndex(themes.findData("Mimi Mode"))
+            self.assertEqual(w._ui_theme, "Mimi Mode")
+            self.assertFalse(w._settings.contains("ui_theme"))
+            dialog.findChild(QtWidgets.QComboBox, "boardSize").setCurrentText("9")
+            self.assertEqual(w.game.size, 19)
+            return response
+
+        with patch.object(QtWidgets.QDialog, "exec", choose):
+            response = result.Rejected
+            w._open_settings()
+            self.assertEqual(w._ui_theme, original)
+            self.assertFalse(w._settings.contains("board_size"))
+            w._controller.play_at(4, 4)
+            response = result.Accepted
+            with patch.object(w, "_confirm_discard_changes", return_value=False):
+                w._open_settings()
+            self.assertEqual(w._controller.moveCount, 1)
+            self.assertEqual(w._ui_theme, original)
+            with patch.object(w, "_confirm_discard_changes", return_value=True):
+                w._open_settings()
+            self.assertEqual(w._settings.value("ui_theme"), "Mimi Mode")
+            self.assertEqual(w.game.size, 9)
+
     def test_top_eight_metrics_white_perspective_preview_and_language_changes(self):
         w = self.window
         w._controller.pass_turn()

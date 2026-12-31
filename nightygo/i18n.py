@@ -43,7 +43,7 @@ _ROWS = (
     ("Set handicap before play. Custom setups are preserved.", "Set handicap before play. Custom setups are preserved.", "開局前可設定讓子。自訂擺棋將會保留。", "开局前可设置让子。保留自定义摆棋。", "対局前に設定します。独自の配石は保持されます。", "시작 전에 설정하세요. 사용자 배치는 유지됩니다."),
     ("Check komi, handicap and the rules of all variations.", "Check komi, handicap and the rules of all variations.", "請檢查貼目、讓子和所有分支是否符合規則。", "请检查贴目、让子和所有分支是否符合规则。", "コミ、置き石、すべての分岐のルールを確認してください。", "덤, 접바둑, 모든 분기 규칙을 확인하세요."),
     ("Reset panel layout", "Reset panel layout", "還原面板配置", "还原面板布局", "パネル配置をリセット", "패널 배치 초기화"),
-    ("Main line", "Main line", "只看主線", "只看主线", "本譜のみ", "본보만"),
+    ("Main line only", "Main line only", "只看主線", "只看主线", "本譜のみ", "본보만"),
     ("Fit tree", "Fit tree", "縮放全樹", "缩放全树", "全体表示", "전체 보기"),
     ("First position", "First position", "回到開局", "回到开局", "初期局面", "처음으로"),
     ("Last position", "Last position", "跳到末手", "跳到末手", "最終手", "마지막 수"),

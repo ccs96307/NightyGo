@@ -83,8 +83,18 @@ try {
     && document.querySelector('.candidate-winrate')?.textContent.includes('%'));
   assert.equal(await page.getAttribute('#analyze-position', 'aria-pressed'), 'true');
   assert.equal(await page.textContent('#winrate-label'), 'White win rate');
+  await page.click('#analyze-position');
+  await page.click('#review-game');
+  await page.waitForFunction(() => !document.querySelector('#review-graph-wrap').hidden
+    && document.querySelector('#cancel-review').hidden);
+  const slider = page.locator('#review-slider');
+  assert.equal(await slider.inputValue(), '1', 'Completed review must follow the current move');
+  await slider.press('Home');
+  assert.equal(await page.textContent('#move-count'), '0');
+  await slider.press('End');
+  assert.equal(await page.textContent('#move-count'), '1');
   assert.deepEqual(errors, []);
-  console.log('PASS candidate touch preview, board replay, SGF isolation and analysis after playing');
+  console.log('PASS candidate touch preview, replay, SGF isolation, analysis after playing and review navigation');
 } finally {
   await browser.close();
 }

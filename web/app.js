@@ -743,6 +743,13 @@ for (const [locale, labels] of Object.entries({
 function renderReviewCursor() {
   const s = reviewSession;
   if (!s?.points.length) return;
+  // The review may start mid-line and finish without a navigation event.
+  // Annotation-only nodes belong to the preceding scored position.
+  const currentIndex = s.line.indexOf(current);
+  if (currentIndex >= 0) {
+    const next = s.points.findIndex(point => point.index > currentIndex);
+    s.selected = next < 0 ? s.points.length - 1 : Math.max(0, next - 1);
+  }
   const selected = s.points[s.selected];
   const fraction = s.points.length === 1 ? .5 : s.selected/(s.points.length-1);
   const cursor = $('#review-dot');
@@ -756,8 +763,6 @@ function renderReviewCursor() {
 function jumpReview(index) {
   const s = reviewSession;
   if (!s || !s.points[index]) return;
-  s.selected = index;
-  renderReviewCursor();
   selectPath(s.line.slice(0,s.points[index].index+1));
 }
 function renderReviewResults() {
@@ -853,13 +858,7 @@ function rebuild() {
 function selectPath(nodes) {
   try {
     installPosition(nodes, replayPath(nodes));
-    if (reviewSession?.line[0] === root) {
-      const index = reviewSession.points.findIndex(p => reviewSession.line[p.index] === current);
-      if (index >= 0) {
-        reviewSession.selected = index;
-        renderReviewCursor();
-      }
-    }
+    if (reviewSession?.line[0] === root) renderReviewCursor();
   } catch {
     toast(tr('badSgf'));
     return;

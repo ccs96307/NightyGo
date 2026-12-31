@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../engine-worker.js', import.meta.url), 'utf8');
 
-function workerFixture() {
+function workerFixture({emptyFirst = false} = {}) {
   const messages = [], timers = [];
   let now = 0, visits = 0;
   const self = {postMessage: data => messages.push(data)};
@@ -17,7 +17,7 @@ function workerFixture() {
       if (name === 'kgeKataStep') return (visits += args[0]);
       if (name !== 'kgeKataSnapshot') throw Error(name);
       // Intentionally neither visits nor win rate order. PV includes the first move and a pass.
-      return JSON.stringify({ownership:[-.3,.8],rootInfo:{visits,winrate:.7,scoreLead:6.5}, moveInfos:[
+      return JSON.stringify({ownership:[-.3,.8],rootInfo:{visits,winrate:.7,scoreLead:6.5}, moveInfos:emptyFirst && visits === 1 ? [] : [
         {order:1,move:'T1',visits:Math.floor(visits/3),winrate:.82,scoreLead:3.5,pv:['T1','pass']},
         {order:0,move:'Q4',visits:Math.floor(visits/4),winrate:.73,scoreLead:5.5,pv:['Q4','Q16']},
       ]});
@@ -84,4 +84,18 @@ test('a cancellation arriving before dispatch also stops the queued request', as
   await worker.done();
   assert.equal(worker.messages.at(-1).result.stopped, true);
   assert.equal(worker.messages.length,1);
+});
+
+test('a real child is published at visit two without waiting for a refresh tick', async () => {
+  const worker = workerFixture({emptyFirst:true});
+  worker.post(request(1));
+  await worker.tick();
+  await worker.tick();
+  const early = worker.messages.filter(m => m.type === 'analysisRoot');
+  assert.deepEqual(early.map(m => m.rootVisits), [1,2]);
+  assert.equal(early[0].candidates.length, 0);
+  assert.equal(early[1].candidates.length, 2);
+  for (let i = 0; i < 8; i++) await worker.tick();
+  await worker.done();
+  assert.equal(worker.messages.at(-1).result.rootVisits, 16);
 });

@@ -157,7 +157,12 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
       await yieldToWorker();
       const now = performance.now();
       const finished = count >= target || now >= deadline || count <= prior;
-      if (!shouldStop() && (finished || now - lastPublished >= 250)) {
+      // Report the first *searched* child immediately. One root visit
+      // normally has only the NN evaluation and no visited moves. Waiting
+      // for the normal refresh timer here can hide several real playouts.
+      const waitingForChild = !latest.candidates.length && count <= 8;
+      const refreshMs = count <= 16 ? 100 : 250;
+      if (!shouldStop() && (finished || waitingForChild || now - lastPublished >= refreshMs)) {
         latest = treeSnapshot(toPlay);
         if (continuous && includeRootUpdates) {
           // Tabs opened before the service worker update expect per-move messages.
@@ -171,7 +176,11 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
         lastPublished = now;
       }
       if (count <= prior) return {...latest, rounds, rulesFallback, stopped:shouldStop()};
-      batch = Math.max(1, Math.min(16, Math.round(60 * (count - prior) / Math.max(1, now - before))));
+      // A cache hit is not an estimate of the next neural leaf's cost.
+      // Ramp up instead of jumping from one visit to sixteen in one step.
+      const targetBatch = Math.round(60 * (count - prior) / Math.max(1, now - before));
+      batch = waitingForChild && !latest.candidates.length ? 1 :
+        Math.max(1, Math.min(16, batch * 2, targetBatch));
       if (finished) break;
     }
   } while (continuous && !shouldStop());

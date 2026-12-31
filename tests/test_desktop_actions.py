@@ -58,7 +58,7 @@ class DesktopActions(TestCase):
         self.assertEqual(w.game.board[3][15], BLACK)
         self.assertEqual(w.game.to_play, WHITE)
         self.assertTrue(w._analysis_requested)
-        e.start_analysis.assert_called_with("W", interval_ms=500)
+        e.start_analysis.assert_called_with("W", interval_ms=150)
         self.assertTrue(w._engine_progress.isHidden())
 
     def test_pass_and_failed_search_do_not_lock_buttons(self):

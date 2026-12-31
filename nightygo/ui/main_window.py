@@ -1304,7 +1304,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_position = self._current_analysis_position()
         self._sync_engine_position(self.game.replay_position())
         player = "B" if self.game.to_play == BLACK else "W"
-        self._engine.start_analysis(player, interval_ms=500)
+        self._engine.start_analysis(player, interval_ms=150)
 
     def _preview_candidate(self, vertex: str) -> None:
         candidate = self._analysis_data.get(vertex)

@@ -18,6 +18,13 @@ LANGUAGES = {
 # Source text, followed by English, Traditional Chinese, Simplified Chinese,
 # Japanese, and Korean. Technical model names remain as published upstream.
 _ROWS = (
+    ("AI move", "AI move", "AI 落子", "AI 落子", "AI の着手", "AI 착수"),
+    ("Load the last model at startup", "Load the last model at startup", "啟動時載入上次的模型", "启动时加载上次的模型", "起動時に前回のモデルを読み込む", "시작 시 이전 모델 불러오기"),
+    ("KataGo · {visits} visits · {seconds} s", "KataGo · {visits} visits · {seconds} s", "KataGo · 搜尋 {visits} 次 · {seconds} 秒", "KataGo · 搜索 {visits} 次 · {seconds} 秒", "KataGo · 探索 {visits} 回 · {seconds} 秒", "KataGo · 탐색 {visits}회 · {seconds}초"),
+    ("Choosing an AI move…", "Choosing an AI move…", "AI 正在選點…", "AI 正在选点…", "AI が着手を選択中…", "AI가 착수 선택 중…"),
+    ("AI move cancelled", "AI move cancelled", "已取消 AI 落子", "已取消 AI 落子", "AI の着手をキャンセルしました", "AI 착수 취소됨"),
+    ("AI move unavailable", "AI move unavailable", "AI 無法落子", "AI 无法落子", "AI が着手できません", "AI 착수 불가"),
+    ("Stop the current AI task first.", "Stop the current AI task first.", "請先停止目前的 AI 工作。", "请先停止当前的 AI 任务。", "現在の AI 処理を先に停止してください。", "먼저 현재 AI 작업을 중지하세요."),
     ("Save to library", "Save to library", "存入棋譜庫", "存入棋谱库", "棋譜庫に保存", "기보함에 저장"),
     ("Remove from list", "Remove from list", "從清單移除", "从列表移除", "一覧から除外", "목록에서 제거"),
     ("Copy saved to the game library", "Copy saved to the game library", "已將副本存入棋譜庫", "已将副本存入棋谱库", "棋譜庫にコピーを保存しました", "기보함에 사본을 저장했습니다"),

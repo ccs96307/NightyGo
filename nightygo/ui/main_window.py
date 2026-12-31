@@ -77,6 +77,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._engine.rootInfoUpdated.connect(self._root_info_updated)
         self._engine.ownershipUpdated.connect(self._ownership_updated)
         self._engine.responseReceived.connect(self._engine_response_received)
+        self._engine.responseReceived.connect(self._ai_move_finished)
+        self._move_target = None
+        self._move_command = None
+        self._move_resume = False
+        self._move_cancelled = False
+        self._move_deadline = QtCore.QTimer(self)
+        self._move_deadline.setSingleShot(True)
+        self._move_deadline.timeout.connect(self._move_timed_out)
         self.game = self._controller.game
         self._stone_sound = StonePlacementSound(self)
         self._capture_sound = StoneCaptureSound(self)
@@ -145,6 +153,14 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._game_tree.set_motion_level(self._motion_level)
 
+        self._engine_progress = QtWidgets.QProgressBar()
+        self._engine_progress.setRange(0, 0)
+        self._engine_progress.setTextVisible(False)
+        self._engine_progress.setFixedHeight(6)
+        self._engine_progress.hide()
+        self._profile_summary = QtWidgets.QLabel()
+        self._profile_summary.setWordWrap(True)
+        self._profile_summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._analysis_status = QtWidgets.QLabel(self._t("Open AI Studio and set up a model first"))
         self._analysis_summary = QtWidgets.QLabel("No analysis available")
         self._analysis_summary.setWordWrap(True)
@@ -205,6 +221,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._review_findings.itemClicked.connect(self._jump_to_review_move)
         self._start_analysis_button = QtWidgets.QPushButton("Analyze position")
         self._start_analysis_button.clicked.connect(self._start_analysis_button_clicked)
+        self._start_analysis_button.setProperty("variant", "primary")
+        self._ai_move_button = QtWidgets.QPushButton("AI move")
+        self._ai_move_button.clicked.connect(self._play_ai_move)
         stop_analysis_button = QtWidgets.QPushButton("Stop")
         stop_analysis_button.clicked.connect(self._stop_engine_analysis)
         configure_engine_button = QtWidgets.QPushButton("AI Studio…")
@@ -216,7 +235,14 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis_buttons.addWidget(self._start_analysis_button)
         analysis_buttons.addWidget(stop_analysis_button)
         analysis_layout = QtWidgets.QVBoxLayout()
+        analysis_layout.addWidget(self._profile_summary)
         analysis_layout.addWidget(self._analysis_status)
+        analysis_layout.addWidget(self._engine_progress)
+        analysis_layout.addLayout(analysis_buttons)
+        configure_row = QtWidgets.QHBoxLayout()
+        configure_row.addWidget(configure_engine_button)
+        configure_row.addWidget(self._ai_move_button)
+        analysis_layout.addLayout(configure_row)
         analysis_layout.addWidget(self._analysis_summary)
         analysis_layout.addWidget(self._analysis_graph)
         analysis_layout.addWidget(self._review_rate)
@@ -224,8 +250,6 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis_layout.addWidget(self._show_ownership)
         analysis_layout.addWidget(self._candidate_list, 1)
         analysis_layout.addWidget(self._pv_panel)
-        analysis_layout.addLayout(analysis_buttons)
-        analysis_layout.addWidget(configure_engine_button)
         analysis_layout.addWidget(play_candidate_button)
         review_buttons = QtWidgets.QHBoxLayout()
         review_buttons.addWidget(self._review_button)
@@ -505,6 +529,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._language_button.setText(self._t("Language"))
         self._language_button.setToolTip(self._t("Language"))
         self._brand_caption.setText(self._t("Go · Study Studio"))
+        self._refresh_profile_summary()
         if self._library_list.count() == 0:
             self._library_empty.setText(
                 self._t("No games match this search" if self._library_search.text().strip() else "No saved games yet")
@@ -964,8 +989,31 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
         self._controller.add_markup(mode, x, y, label)
 
-    def _start_engine_analysis(self) -> None:
-        self._analysis_dock.show()
+    def _refresh_profile_summary(self) -> None:
+        profile = AiProfile.from_settings(self._settings)
+        model = Path(str(self._settings.value("engine_model", "")))
+        program = Path(str(self._settings.value("engine_program", "")))
+        if model.is_file() and program.is_file():
+            text = self._t("KataGo · {visits} visits · {seconds} s", visits=profile.search_visits,
+                           seconds=profile.max_search_time_ms // 1000)
+            self._profile_summary.setToolTip(model.name)
+        else:
+            text = self._t("Open AI Studio and set up a model first")
+            self._profile_summary.setToolTip("")
+        self._profile_summary.setText(text)
+
+    def preload_saved_engine(self) -> None:
+        """Warm up the last configured engine, never auto-play or start a search."""
+        if (self._discard_on_close or self._engine.status != GtpEngine.STOPPED
+                or not self._settings.value("ai/preload", True, type=bool)):
+            return
+        if all(Path(str(self._settings.value(key, ""))).is_file()
+               for key in ("engine_program", "engine_model")):
+            self._start_engine_analysis(preload=True)
+
+    def _start_engine_analysis(self, *, preload: bool = False) -> None:
+        if not preload:
+            self._analysis_dock.show()
         if self._engine.status == GtpEngine.ANALYZING:
             self._review_requested = False
             self._analysis_requested = False
@@ -1010,20 +1058,104 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         arguments = list(apply_config_argument(arguments, str(config)))
         arguments = list(apply_model_argument(arguments, str(model)))
-        self._analysis_requested = not self._review_requested
+        if "-override-config" not in arguments and not any(a.startswith("-override-config=") for a in arguments):
+            # Keep finite search history and GTP color perspective consistent with analysis.
+            arguments.extend(("-override-config", "reportAnalysisWinratesAs=SIDETOMOVE,ignorePreRootHistory=true"))
+        self._analysis_requested = not (preload or self._review_requested or self._move_target)
         self._analysis_status.setText(self._t("Starting KataGo…"))
         logger.info("Starting KataGo for analysis: %s %s", program, arguments)
         self._engine.start(
             EngineConfig(str(program), tuple(arguments), str(config.parent))
         )
 
+    def _play_ai_move(self) -> None:
+        """Pause streaming, ask for one bounded search and replay only its own result."""
+        if (self._move_target or self._review_requested or self._reviewing
+                or self.game.is_finished or self._engine_shutdown_waiting):
+            return
+        self._close_preview()
+        self._move_target = self._current_analysis_position()
+        self._move_resume = self._analysis_requested
+        self._analysis_requested = self._analysis_restart_pending = False
+        self._move_cancelled = False
+        self._move_command = None
+        self._ai_move_button.setEnabled(False)
+        self._review_button.setEnabled(False)
+        self._start_analysis_button.setEnabled(False)
+        self._engine_progress.show()
+        self._move_deadline.start(180_000)
+        if self._engine.status == GtpEngine.ANALYZING:
+            self._engine.stop_analysis()
+        elif self._engine.status == GtpEngine.READY:
+            self._request_ai_move()
+        elif self._engine.status != GtpEngine.STARTING:
+            self._start_engine_analysis()
+            if self._engine.status not in (GtpEngine.STARTING, GtpEngine.READY):
+                self._clear_move_request()
+
+    def _request_ai_move(self) -> None:
+        if self._move_command is not None or self._move_target is None:
+            return
+        if self._move_cancelled or self._move_target != self._current_analysis_position():
+            self._complete_ai_move()
+            return
+        profile = AiProfile.from_settings(self._settings)
+        player = "B" if self.game.to_play == BLACK else "W"
+        self._analysis_status.setText(self._t("Choosing an AI move…"))
+        self._move_deadline.start(profile.max_search_time_ms + 30_000)
+        if self._sync_engine_position(self.game.replay_position()) is not None:
+            self._move_command = self._engine.request_search(
+                player, max_visits=profile.search_visits, max_time=profile.max_search_time_ms / 1000,
+            )
+        if self._move_command is None:
+            self._position_sync_failed(self._t("AI move unavailable"))
+
+    def _ai_move_finished(self, command_id: int, command: str, body: str) -> None:
+        if command_id == self._move_command and command.startswith("kata-search "):
+            self._complete_ai_move(body.strip().upper())
+
+    def _clear_move_request(self) -> None:
+        self._move_target = self._move_command = None
+        self._move_resume = self._move_cancelled = False
+        self._move_deadline.stop()
+        self._engine_progress.hide()
+        self._ai_move_button.setEnabled(not self.game.is_finished)
+        self._review_button.setEnabled(True)
+        self._start_analysis_button.setEnabled(True)
+
+    def _complete_ai_move(self, vertex: str = "") -> None:
+        resume = self._move_resume
+        valid = (not self._move_cancelled and self._move_target == self._current_analysis_position()
+                 and not self._engine_shutdown_waiting)
+        self._clear_move_request()
+        if valid and vertex:
+            ok = self._play_vertex(vertex)
+            self._analysis_status.setText(self._t("Engine ready" if ok else "AI move unavailable"))
+        else:
+            self._analysis_status.setText(self._t("AI move cancelled"))
+        if resume and not self._engine_shutdown_waiting:
+            self._request_current_position_analysis()
+
+    def _move_timed_out(self) -> None:
+        self._clear_move_request()
+        self._analysis_requested = False
+        self._engine.stop()
+        self._analysis_status.setText(self._t("AI move unavailable"))
+
     def _start_analysis_button_clicked(self) -> None:
         """Start position analysis and cancel any queued review request."""
+        if self._move_target or self._reviewing:
+            return
         self._review_requested = False
         self._review_stop_button.setEnabled(False)
         self._start_engine_analysis()
 
     def _stop_engine_analysis(self) -> None:
+        if self._move_target:
+            self._move_cancelled = True
+            self._move_resume = False
+            self._analysis_status.setText(self._t("AI move cancelled"))
+            return
         if self._reviewing or self._review_requested:
             self._stop_game_review(resume=False)
             return
@@ -1032,7 +1164,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._engine.stop_analysis()
 
     def _engine_ready(self, name: str, version: str) -> None:
-        if self._reviewing:
+        if self._reviewing or self._move_target or self._engine.status != GtpEngine.READY:
             return
         self._analysis_status.setText(f"{name} · {version}")
         if self._review_requested:
@@ -1041,6 +1173,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self._request_current_position_analysis()
 
     def _engine_status_changed(self, status: str) -> None:
+        self._engine_progress.setVisible(status == GtpEngine.STARTING or self._move_target is not None)
+        if self._move_target:
+            if status == GtpEngine.READY:
+                self._request_ai_move()
+                return
+            if status in (GtpEngine.ERROR, GtpEngine.STOPPED):
+                self._clear_move_request()
         if (self._reviewing or self._review_requested) and status in (GtpEngine.ERROR, GtpEngine.STOPPED):
             self._finish_game_review(resume=False)
         if self._reviewing:
@@ -1078,6 +1217,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return self._engine.sync_position(replay, komi, (root.values("RU") or [""])[0])
 
     def _position_sync_failed(self, message: str) -> None:
+        if self._move_target:
+            self._clear_move_request()
         self._analysis_requested = self._analysis_restart_pending = False
         self._review_stones_command = None
         if self._reviewing:
@@ -1247,12 +1388,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self._board.set_ownership(self._latest_ownership, self.game.size)
 
     def _set_review_controls(self, active: bool) -> None:
+        self._ai_move_button.setEnabled(not active and not self.game.is_finished)
         self._review_stop_button.setEnabled(active)
         self._review_button.setEnabled(not active)
         self._start_analysis_button.setEnabled(not active)
 
     def _start_game_review(self) -> None:
-        if self._reviewing or self._review_requested:
+        if self._move_target or self._reviewing or self._review_requested:
             return
         if not self._settings.value("engine_program", ""):
             self._analysis_status.setText(self._t("Open AI Studio and set up a model first"))
@@ -1450,22 +1592,23 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _play_selected_candidate(self, *_args) -> None:
         item = self._candidate_list.currentItem()
-        if self._reviewing or (not self._pv_vertex and item is None):
+        if self._move_target or self._review_requested or self._reviewing or (not self._pv_vertex and item is None):
             return
         vertex = self._pv_vertex or str(item.data(QtCore.Qt.ItemDataRole.UserRole))
+        self._play_vertex(vertex)
+
+    def _play_vertex(self, vertex: str) -> bool:
         if vertex.casefold() == "pass":
-            self._controller.pass_turn()
-            return
-        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
-        if len(vertex) < 2 or vertex[0] not in columns:
-            return
-        try:
-            x = columns.index(vertex[0])
-            y = self.game.size - int(vertex[1:])
-        except ValueError:
-            return
-        if self._controller.play_at(x, y):
-            self._play_move_sounds()
+            return self._controller.pass_turn()
+        columns = "ABCDEFGHJKLMNOPQRSTUVWXYZ"[:self.game.size]
+        if not 2 <= len(vertex) <= 3 or vertex[0] not in columns or not vertex[1:].isdecimal():
+            return False
+        x = columns.index(vertex[0])
+        y = self.game.size - int(vertex[1:])
+        if not 0 <= y < self.game.size or not self._controller.play_at(x, y):
+            return False
+        self._play_move_sounds()
+        return True
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         if not self._discard_on_close:
@@ -1609,6 +1752,9 @@ class MainWindow(QtWidgets.QMainWindow):
         form.addRow(self._t("Visual preset"), preset_selector)
         form.addRow(self._t("Material strength"), material_strength)
         form.addRow(self._t("Performance"), performance_overlay)
+        preload = QtWidgets.QCheckBox(self._t("Load the last model at startup"), dialog)
+        preload.setChecked(self._settings.value("ai/preload", True, type=bool))
+        form.addRow(self._t("AI Studio…"), preload)
         preview_hint = QtWidgets.QLabel(
             self._t("Changes preview immediately. OK saves them; Cancel restores the previous settings."),
             dialog,
@@ -1682,6 +1828,7 @@ class MainWindow(QtWidgets.QMainWindow):
         selected_stones = stone_selector.currentData()
         selected_strength = material_strength.value()
         show_performance = performance_overlay.isChecked()
+        self._settings.setValue("ai/preload", preload.isChecked())
         self._settings.setValue("font_size", size)
         self._settings.setValue("ui_theme", theme)
         self._settings.setValue("motion_level", selected_motion)
@@ -1736,7 +1883,11 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def _open_model_center(self) -> None:
+        if self._move_target or self._reviewing or self._review_requested:
+            self.statusBar().showMessage(self._t("Stop the current AI task first."), 3500)
+            return
         dialog = ModelCenterDialog(self._settings, self)
+        dialog.profileChanged.connect(self._refresh_profile_summary)
         dialog.modelSelected.connect(self._model_selected)
         result = dialog.exec()
         if result != QtWidgets.QDialog.DialogCode.Accepted:
@@ -1744,6 +1895,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_status.setText(self._t("Starting AI analysis…"))
 
     def _model_selected(self, path: str) -> None:
+        self._refresh_profile_summary()
         logger.info("AI model selected: %s", path)
         self._analysis_requested = True
         self._analysis_status.setText(self._t("Starting AI analysis…"))
@@ -1898,6 +2050,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_collection_selector()
         self.game = self._controller.game
         self.setWindowTitle("NightyGo" + (" *" if self._controller.isDirty else ""))
+        if self._move_target and self._move_target != self._current_analysis_position():
+            self._move_cancelled = True
+        self._ai_move_button.setEnabled(not (
+            self._move_target or self._review_requested or self._reviewing or self.game.is_finished
+        ))
         position_changed = self._analysis_position != self._current_analysis_position()
         if position_changed and self._analysis_requested and self._engine.status == GtpEngine.ANALYZING:
             self._analysis_restart_pending = True

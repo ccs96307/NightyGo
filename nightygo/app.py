@@ -38,6 +38,7 @@ def main() -> int:
         logger.exception("Could not initialize the main window")
         raise
     window.show()
+    QtCore.QTimer.singleShot(0, window, window.preload_saved_engine)
     exit_code = app.exec()
     logger.info("NightyGo exited with status %d", exit_code)
     return exit_code

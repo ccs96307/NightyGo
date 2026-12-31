@@ -1,0 +1,120 @@
+"""Exercise desktop actions without launching windows, audio or GPU workers."""
+
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+
+from PySide6 import QtCore, QtWidgets
+
+from nightygo.ai_profile import AiProfile
+from nightygo.engine import AnalysisMove, AnalysisRoot, GtpEngine
+from nightygo.model import BLACK, WHITE
+from nightygo.ui.main_window import MainWindow
+
+
+class DesktopActions(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        settings = QtCore.QSettings(str(self.folder / "test.ini"), QtCore.QSettings.Format.IniFormat)
+        AiProfile(32, 5000).save(settings)
+        with (patch.object(QtCore, "QSettings", return_value=settings),
+              patch.object(MainWindow, "_offer_recovery"),
+              patch("nightygo.audio.QSoundEffect")):
+            self.window = w = MainWindow()
+        w._recovery_path = self.folder / "recovery.sgf"
+        self.addCleanup(w.deleteLater)
+        self.addCleanup(w._recovery_timer.stop)
+        w._play_move_sounds = Mock()
+        self.engine = e = w._engine
+        e.sync_position = Mock(return_value=3)
+        e.start_analysis = Mock(side_effect=lambda *a, **kw: e._set_status(GtpEngine.ANALYZING) or 4)
+        e.stop_analysis = Mock()
+        e.request_search = Mock(return_value=5)
+        e._set_status(GtpEngine.READY)
+
+    def test_one_move_pauses_stream_and_resumes_on_the_next_player(self):
+        w, e = self.window, self.engine
+        w._start_analysis_button.click()
+        w._ai_move_button.click()
+        self.assertFalse(w._analysis_requested)
+        e.stop_analysis.assert_called_once()
+        e.request_search.assert_not_called()
+        e._set_status(GtpEngine.READY)
+        e.request_search.assert_called_once_with("B", max_visits=32, max_time=5)
+        e.responseReceived.emit(99, "kata-search B", "D4")
+        self.assertEqual(w._controller.moveCount, 0)
+        e.responseReceived.emit(5, "kata-search B", "Q16")
+        self.assertEqual(w.game.board[3][15], BLACK)
+        self.assertEqual(w.game.to_play, WHITE)
+        self.assertTrue(w._analysis_requested)
+        e.start_analysis.assert_called_with("W", interval_ms=500)
+        self.assertTrue(w._engine_progress.isHidden())
+
+    def test_pass_and_failed_search_do_not_lock_buttons(self):
+        w, e = self.window, self.engine
+        w._play_ai_move()
+        e.responseReceived.emit(5, "kata-search B", "pass")
+        self.assertEqual(w._controller.moveCount, 1)
+        self.assertEqual(w.game.to_play, WHITE)
+        w._play_ai_move()
+        e.positionFailed.emit("rejected")
+        self.assertTrue(w._ai_move_button.isEnabled())
+        self.assertTrue(w._review_button.isEnabled())
+        self.assertEqual(w._controller.moveCount, 1)
+
+    def test_old_answer_discarded_on_komi_change_navigation_or_stop(self):
+        w, e = self.window, self.engine
+        for action in (lambda: w._controller.set_game_info({"KM": "7.5"}),
+                       w._controller.new_game, w._stop_engine_analysis):
+            w._play_ai_move()
+            w._play_ai_move()
+            action()
+            e.responseReceived.emit(5, "kata-search B", "Q4")
+            self.assertEqual(w._controller.moveCount, 0)
+            self.assertTrue(w._ai_move_button.isEnabled())
+            self.assertFalse(w._analysis_requested)
+        self.assertEqual(e.request_search.call_count, 3)
+
+    def test_preload_never_auto_plays_or_analyzes(self):
+        w, e = self.window, self.engine
+        e._set_status(GtpEngine.STOPPED)
+        e.start = Mock(side_effect=lambda config: e._set_status(GtpEngine.STARTING))
+        w.preload_saved_engine()
+        e.start.assert_not_called()
+        for key in ("engine_program", "engine_model", "engine_config"):
+            w._settings.setValue(key, __file__)
+        w._settings.setValue("ai/preload", False)
+        w.preload_saved_engine()
+        e.start.assert_not_called()
+        w._settings.setValue("ai/preload", True)
+        with patch("nightygo.ui.main_window.prepare_gtp_engine", return_value=Path(__file__)):
+            w.preload_saved_engine()
+        e.start.assert_called_once()
+        e._set_status(GtpEngine.READY)
+        e.ready.emit("KataGo", "test")
+        e.start_analysis.assert_not_called()
+        e.request_search.assert_not_called()
+        self.assertTrue(w._engine_progress.isHidden())
+
+    def test_ownership_same_absolute_color_on_either_turn(self):
+        w = self.window
+        w._analysis_requested = True
+        w._show_ownership.setChecked(True)
+        w._ownership_updated((.8,)*361)
+        self.assertAlmostEqual(w._board._ownership[0], -.8)
+        w._controller.pass_turn()
+        w._ownership_updated((-.8,)*361)
+        self.assertAlmostEqual(w._board._ownership[0], -.8)
+        w._show_ownership.setChecked(False)
+        self.assertEqual(w._board._ownership, ())

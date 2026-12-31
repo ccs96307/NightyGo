@@ -1,5 +1,6 @@
 """Core Go rules and mutable game state, independent of the user interface."""
 
+import json
 from copy import copy
 from dataclasses import dataclass
 
@@ -23,8 +24,25 @@ _RULE_ALIASES = {
 }
 
 
+# A portable SGF can spell out the complete KataGo preset instead of using
+# an alias unrecognised by KaTrain. Never forward arbitrary SGF text to GTP.
+_CHINESE_OGS = {
+    "friendlyPassOk": True, "hasButton": False, "ko": "POSITIONAL",
+    "scoring": "AREA", "suicide": False, "tax": "NONE", "whiteHandicapBonus": "N",
+}
+
+
 def canonical_rules(name: str) -> str:
-    """Return the KataGo preset corresponding to an SGF rules name."""
+    """Return the KataGo preset corresponding to an SGF name or rules object."""
+    if name.lstrip().startswith("{"):
+        try:
+            rules = json.loads(name)
+        except (ValueError, RecursionError):
+            return ""
+        # In Python, 0 == False and 1 == True. Accept actual JSON booleans only.
+        if rules == _CHINESE_OGS and all(type(rules[k]) is type(v) for k, v in _CHINESE_OGS.items()):
+            return "chinese-ogs"
+        return ""
     normalized = name.strip().casefold().replace("-", "").replace("_", "").replace(" ", "")
     return _RULE_ALIASES.get(normalized, "")
 

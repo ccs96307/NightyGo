@@ -87,11 +87,15 @@ try {
       const digest=await crypto.subtle.digest('SHA-256',bytes);
       if ([...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('')!==args.modelSha256) throw Error('Served model SHA mismatch');
       await window.report('Verified model bytes, starting engine');
+      const loadStart=performance.now();
       const loaded=await request('load',{bytes,size});
+      const workerLoadMs=performance.now()-loadStart;
       if (loaded.gpu===cpu) throw Error('Wrong backend: '+JSON.stringify(loaded));
       await window.report('Loaded '+JSON.stringify(device)+' · inference batch '+loaded.inferenceBatchLimit);
       const position={moves,toPlay,komi,rules,handicap:args.handicap}, time=3600000;
+      const evalStart=performance.now();
       const initial=await request('analyze',position);
+      const rawMs=performance.now()-evalStart;
       if (initial.rulesFallback) throw Error('Unsupported benchmark rules');
       const raw={whiteWinrate:initial.whiteWinrate,whiteScoreLead:initial.value[4]};
       if (args.checkRaw && (Math.abs(raw.whiteWinrate-.246441) >= .001 || Math.abs(raw.whiteScoreLead+1.577) >= .03))
@@ -106,6 +110,9 @@ try {
         await window.report('Root warm-up complete · '+warmed.rootVisits+' visits');
       }
       const seen=new Map();let summary, lastReported=0;
+      // Never count model loading, shader compilation or a policy-only
+      // evaluation as a tree visit. Use one monotonic clock in this page.
+      const timing = {workerLoadMs,rawMs,firstCandidate:null,firstEight:null};
       const started=performance.now();
       const data=await request('analyzeCandidates',{...position,visits:legacy?probe:visits,
         maxSearchTimeMs:time,continuous:legacy,includeRootUpdates:true,candidateLocs:top},(msg,resolve,reject)=>{
@@ -113,7 +120,15 @@ try {
           lastReported=msg.rootVisits;
           window.report(lastReported+' root visits');
         }
-        if(msg.type==='analysisRoot') summary=msg;
+        if(msg.type==='analysisRoot') {
+          summary=msg;
+          const count=msg.candidates?.length ?? 0;
+          if(count>0) {
+            const sample={ms:performance.now()-started,visits:msg.rootVisits,count};
+            timing.firstCandidate ??= sample;
+            if(count>=8) timing.firstEight ??= sample;
+          }
+        }
         if(msg.type==='analysisCandidate') seen.set(msg.candidate.loc,msg.candidate);
         if(msg.type==='analysisProgress') window.report('Candidate '+msg.current+'/'+msg.total);
         if(legacy&&msg.type==='analysisRound') {
@@ -123,7 +138,9 @@ try {
       });
       if(data.rootVisits!==visits)throw Error('Root visits '+data.rootVisits+' did not match '+visits);
       if(data.candidates.length!==8)throw Error('Expected eight candidates, got '+data.candidates.length);
-      return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,roundSeconds:(performance.now()-started)/1000,
+      timing.totalMs=performance.now()-started;
+      timing.vps=(legacy ? probe : visits)*1000/timing.totalMs;
+      return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,timing,roundSeconds:timing.totalMs/1000,
         root:{visits:data.rootVisits,winrate:data.rootWinrate,scoreLead:data.rootScoreLead},candidates:data.candidates};
     }finally{worker.terminate();}
   },{device,checkRaw,handicap,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});

@@ -107,6 +107,20 @@ class DesktopActions(TestCase):
         e.request_search.assert_not_called()
         self.assertTrue(w._engine_progress.isHidden())
 
+    def test_area_lead_and_game_tree_counts(self):
+        w = self.window
+        w._set_language("en")
+        w._territory_toggle.setChecked(True)
+        self.assertIn("White leads by 6.5 pts", w._score_summary.text())
+        w._controller.set_game_info({"KM": "0"})
+        self.assertIn("Even score", w._score_summary.text())
+        w._controller.play_at(1, 1)
+        w._controller.first()
+        w._controller.play_at(3, 3)
+        self.assertEqual(w._tree_counts.text(), "Nodes: 3 · Variations: 1")
+        w._territory_toggle.setChecked(False)
+        self.assertTrue(w._score_summary.isHidden())
+
     def test_persistent_marker_toggles_and_cancels_on_navigation(self):
         w = self.window
         w._select_markup_tool("circle")

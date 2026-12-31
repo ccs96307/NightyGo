@@ -22,7 +22,7 @@ from pathlib import Path
 from PySide6 import QtCore, QtNetwork, QtWidgets
 
 from nightygo.ai_profile import AiProfile, TIME_OPTIONS_MS, VISIT_OPTIONS
-from nightygo.i18n import translate
+from nightygo.i18n import system_language, translate
 
 logger = logging.getLogger(__name__)
 CATALOG_URL = "https://katagotraining.org/networks/"
@@ -344,7 +344,7 @@ class ModelCenterDialog(QtWidgets.QDialog):
 
     def __init__(self, settings: QtCore.QSettings, parent=None) -> None:
         super().__init__(parent)
-        self._language = str(settings.value("language", "en"))
+        self._language = str(settings.value("language", system_language()))
         self.setWindowTitle(self._t("NightyGo · AI Studio"))
         self.setObjectName("modelCenterDialog")
         screen = self.screen()

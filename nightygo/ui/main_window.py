@@ -147,6 +147,9 @@ class MainWindow(QtWidgets.QMainWindow):
         tree_actions.addWidget(main_only)
         tree_actions.addWidget(fit_tree)
         tree_layout.addLayout(tree_actions)
+        self._tree_counts = QtWidgets.QLabel()
+        self._tree_counts.setWordWrap(True)
+        tree_layout.addWidget(self._tree_counts)
         tree_layout.addWidget(self._game_tree, 1)
         self._tree_dock.setWidget(tree_panel)
         self._displayed_root = self._controller.root
@@ -579,6 +582,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._candidate_list.setToolTip(self._t("Candidate colors show expected point loss. The cyan ring marks the engine’s top move."))
         self._refresh_collection_selector()
         self._refresh_estimate()
+        self._refresh_tree_counts()
         self._game_tree.set_language(self._language)
         self._game_tree.set_theme(self._ui_theme)
         self._analysis_graph.set_language(self._language)
@@ -969,6 +973,12 @@ class MainWindow(QtWidgets.QMainWindow):
             field = QtWidgets.QLineEdit(
                 (self._controller.root.values(identifier) or [""])[0], dialog
             )
+            if identifier == "RU":
+                completions = QtWidgets.QCompleter(
+                    ["Japanese", "Chinese", "Chinese-OGS", "AGA", "New Zealand", "Tromp-Taylor"], field
+                )
+                completions.setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
+                field.setCompleter(completions)
             inputs[identifier] = field
             form.addRow(self._t(label), field)
         handicap = QtWidgets.QComboBox(dialog)
@@ -1381,6 +1391,9 @@ class MainWindow(QtWidgets.QMainWindow):
             rules = self.game.rules or self._t("Rules")
         move = self._t("Move {number}", number=self._controller.moveCount)
         detail = " · ".join(filter(None, (title, move, komi, rules, prop("RE", ""))))
+        event = prop("EV", "")
+        if event:
+            detail += " · " + event
         self._game_details.setText(detail)
         self._game_details.setToolTip(detail)
 
@@ -1650,6 +1663,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._analysis_graph.set_points([(p.move, p.white_winrate) for p in points])
         self._analysis_graph.setVisible(bool(points))
         self._review_slider.setVisible(bool(points))
+        self._review_rate.setWordWrap(True)
         self._review_rate.setVisible(bool(points))
         self._review_findings.clear()
         if points:
@@ -2130,7 +2144,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._controller.navigate_to(node)
 
+    def _refresh_tree_counts(self) -> None:
+        total = branches = 0
+        pending = [self._controller.root]
+        while pending:
+            node = pending.pop()
+            total += 1
+            branches += max(0, len(node.children)-1)
+            pending.extend(node.children)
+        self._tree_counts.setText(self._t(
+            "Nodes: {nodes} · Variations: {branches}", nodes=total, branches=branches,
+        ))
+
     def _refresh_tree(self) -> None:
+        self._refresh_tree_counts()
         self._game_tree.set_tree(
             self._controller.root,
             self._controller.current_node,
@@ -2162,8 +2189,12 @@ class MainWindow(QtWidgets.QMainWindow):
             result = self._score_result
             markers = board_markers(result, territory, life)
             if territory:
+                leader = self._t("Even score") if result["winner"] == "0" else self._t(
+                    "{side} leads by {diff:g} pts", side=self._t("Black" if result["winner"] == "B" else "White"),
+                    diff=result["diff"],
+                )
                 lines.append(self._t("Area estimate · Black {black:g} · White {white:g} (komi {komi:g}) · ■ enclosed · ○ influence",
-                                     black=result["black"], white=result["white"], komi=result["komi"]))
+                                     black=result["black"], white=result["white"], komi=result["komi"]) + " · " + leader)
             if life:
                 lines.append(self._t("Groups · × likely dead {dead} · ○ possible seki {seki} · ◇ ko {ko} · ? unsettled {uncertain}",
                                      dead=result["deadGroupCount"], seki=result.get("sekiGroups", 0),

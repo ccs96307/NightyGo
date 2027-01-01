@@ -9,7 +9,7 @@ struct NightyGoBatchTuner {
   bool adaptive = false;
   int rows = 1, maxRows = 1;
   uint64_t generation = 0, upshifts = 0, downshifts = 0;
-  int dispatches = 0, reused = 0, cooldown = 0, underfilled = 0;
+  int dispatches = 0, reused = 0, cooldown = 0, slowWindows = 0;
   double elapsed = 0, singleMs = 0, batchMs = 0;
   std::array<double,9> cost{};
 
@@ -22,11 +22,10 @@ struct NightyGoBatchTuner {
   }
 
   void sample(int count, double ms) {
-    batchMs += ms;
+    if(count > 1) batchMs += ms;
     if(!adaptive) return;
     ++dispatches;
     elapsed += ms;
-    if(count < rows) ++underfilled;
   }
 
   void choose() {
@@ -35,29 +34,34 @@ struct NightyGoBatchTuner {
     int next = rows;
     if(rows == 1) {
       if(!cooldown && cost[1] > 0 && cost[1]*2 <= 600) next = 2;
-    } else if(dispatches >= 12 && cost[1] > 0 && elapsed > 0) {
+    } else if(dispatches >= 24 && cost[1] > 0 && elapsed > 0) {
+      // Rows are a ceiling, not a quota. A partially filled B4 can still
+      // deliver more useful visits per second than a full B2. Count late
+      // hits across windows only while running at the same width.
       const double effective = elapsed/(dispatches + reused);
       const double smaller = cost[rows/2] > 0 ? std::min(cost[1],cost[rows/2]) : cost[1];
-      // Require a measurable gain to adopt a new width. Once selected,
-      // tolerate small timing variations instead of oscillating.
-      if(effective > smaller*(cost[rows] ? 1.05 : 0.98) ||
-         (rows > 2 && underfilled*2 > dispatches)) {
+      cost[rows] = cost[rows] ? 0.65*cost[rows] + 0.35*effective : effective;
+      slowWindows = effective > smaller*1.08 ? slowWindows+1 : 0;
+      if(slowWindows >= 2 || effective > smaller*1.35) {
         next = rows/2;
         cooldown = 192;
         cost[rows] = 0;
-      } else {
-        cost[rows] = effective;
-        // Avoid a long uninterruptible first-use serial validation.
-        if(!cooldown && rows < maxRows && cost[1]*rows*2 <= 600)
-          next = rows*2;
+      } else if(!cooldown && rows < maxRows && cost[1]*rows*2 <= 600 &&
+                (rows == 2 || cost[rows] < smaller*0.95)) {
+        // Probe B4 even on a narrow frontier. Only probe the more costly
+        // B8 if the previous step was measurably beneficial.
+        next = rows*2;
       }
     } else return;
-    if(next > rows) ++upshifts;
-    if(next < rows) ++downshifts;
-    rows = next;
-    ++generation;
+    if(next != rows) {
+      if(next > rows) ++upshifts;
+      else ++downshifts;
+      ++generation;
+      slowWindows = 0;
+      rows = next;
+    }
     elapsed = 0;
-    dispatches = reused = underfilled = 0;
+    dispatches = reused = 0;
   }
 };
 

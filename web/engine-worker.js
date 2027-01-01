@@ -47,6 +47,25 @@ async function configureInference(engine) {
   }
 }
 let warmedPosition = null, networkStarted = false;
+// Raw territory requests only. Do not memoize benchmark probes or substitute
+// policy logits for searched win rates. The worker owns a single model.
+const territoryCache = new Map();
+async function territoryFor(position) {
+  const key = positionKey(position);
+  const cached = territoryCache.get(key);
+  if (cached) {
+    territoryCache.delete(key);
+    territoryCache.set(key,cached);
+    return cached;
+  }
+  const raw = warmedPosition?.key === key ? warmedPosition.result : await evaluateMoves(position);
+  const map = {ownership:raw.ownership, rulesFallback:raw.rulesFallback};
+  if (key.length <= 65536) {
+    if (territoryCache.size >= 32) territoryCache.delete(territoryCache.keys().next().value);
+    territoryCache.set(key,map);
+  }
+  return map;
+}
 async function prepareModule() {
   if (!moduleInstance) {
     moduleInstance = await createKata({locateFile: name => new URL(`assets/engine/${name}`, self.location.href).href});
@@ -92,6 +111,7 @@ async function networkFile(buffer) {
 }
 async function load(data, onProgress = () => {}) {
   boardSize = data.size;
+  territoryCache.clear();
   warmedPosition = null;
   // The app creates one worker per network. Direct worker clients can also
   // load again: never give them the previous engine's retained search tree.
@@ -343,7 +363,7 @@ self.onmessage=({data})=>{
       else if(data.type==='load')result=await load(data,stage=>self.postMessage({requestId:data.requestId,type:'progress',stage}));
       else if(data.type==='reviewBatch')result=await reviewBatch(data);
       else if(data.type==='analyze'){
-        result = warmedPosition && warmedPosition.key === positionKey(data)
+        result = data.territoryOnly ? await territoryFor(data) : warmedPosition && warmedPosition.key === positionKey(data)
           ? warmedPosition.result : await evaluateMoves(data);
         warmedPosition = null;
       }

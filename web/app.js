@@ -1397,7 +1397,7 @@ async function toggleAiOwnership() {
   const job = {board, node:current, komi:gameKomi()};
   ownershipPosition = ownershipJob = job;
   try {
-    const result = await engineRequest('analyze', {moves:movesForPath(), toPlay, komi:job.komi});
+    const result = await engineRequest('analyze', {moves:movesForPath(), toPlay, komi:job.komi, territoryOnly:true});
     if (ownershipJob !== job) return;
     acceptAiTerritory(result.ownership);
   } catch (error) {

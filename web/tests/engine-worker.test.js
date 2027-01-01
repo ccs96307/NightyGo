@@ -175,3 +175,20 @@ test('live telemetry excludes retained visits and uses measured dispatch and loo
   ms=1500;
   assert.deepEqual({...sample(1030)}, {vps:10,hitRate:null,inferenceMs:null,rows:4});
 });
+
+test('territory-only LRU keys full history and rules, evicts and never substitutes a search', async () => {
+  let calls = 0;
+  const context = vm.createContext({self:{}, importScripts() {}, raw:() => ({
+    ownership:[++calls], candidates:[{}], rulesFallback:'',
+  })});
+  vm.runInContext(source,context);
+  const territory = vm.runInContext('evaluateMoves=raw; territoryFor',context);
+  const p = {moves:[{op:1,loc:4}],toPlay:2,komi:6.5,rules:'Chinese'};
+  assert.equal((await territory(p)).candidates,undefined);
+  await territory({...p,rules:'Japanese'});
+  await territory({...p,moves:[{op:1,loc:3}]});
+  assert.equal((await territory(p)).ownership[0],1);
+  assert.equal(calls,3);
+  for(let i=0;i<32;i++) await territory({...p,komi:i});
+  assert.equal((await territory(p)).ownership[0],36);
+});

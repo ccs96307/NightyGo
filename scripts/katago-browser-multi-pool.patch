@@ -1,0 +1,64 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -554,13 +554,12 @@
+         if(buffers[i].Get() != b[i].Get()) return false;
+       return true;
+     }
+   };
+-  // The tree alternates one and two rows. A single last-seen table
+-  // rebuilds hundreds of groups on each transition. Still verify exact
+-  // buffer identities (the pool may have grown) and cap the two tables.
+-  std::vector<Bindings> bindings, pairedBindings;
+-  bool paired = false;
++  // Retain a bounded set of dispatch plans per handle. Review tails
++  // share the last slot. A match still requires exact buffer identities.
++  std::array<std::vector<Bindings>,5> plans;
++  int plan = 0;
+   std::map<std::string,wgpu::Buffer> constants;
+   // GPU-written activations can be overwritten after the block's residual
+   // add. CPU uploads and uniforms must survive until the queue is submitted.
+   std::vector<size_t> scratch;
+@@ -576,9 +575,9 @@
+     Slot* best = nullptr;
+     for(auto& s : slots)
+       if(!s.inUse && s.usage == u && s.bytes >= bytes && s.bytes <= bytes * 2
+          && (best == nullptr || s.bytes < best->bytes))
+-        best = &s;
++        { best = &s; if(s.bytes == bytes) break; }
+     if(temporary) scratch.push_back(best ? best - slots.data() : slots.size());
+     if(best != nullptr) { best->inUse = true; return best->buf; }
+     wgpu::BufferDescriptor d{}; d.size = bytes; d.usage = usage;
+     wgpu::Buffer b = ctx->device.CreateBuffer(&d);
+@@ -767,9 +766,9 @@
+       throw StringError(string("WebGPU dispatch exceeds the adapter workgroup limit: ") + entryPoint);
+     wgpu::ComputePipeline pipeline = ctx->getPipeline(entryPoint, tlForceF32);
+     BufferPool::Bindings* cached = nullptr;
+     if(tlPool && keepAlive.size() < 2048) {
+-      auto& bindings = tlPool->paired ? tlPool->pairedBindings : tlPool->bindings;
++      auto& bindings = tlPool->plans[tlPool->plan];
+       if(bindings.size() <= keepAlive.size()) bindings.emplace_back();
+       cached = &bindings[keepAlive.size()];
+     }
+     wgpu::BindGroup bindGroup;
+@@ -1135,9 +1134,9 @@
+   struct PoolGuard {
+     PoolGuard(BufferPool* p) { p->reset(); tlPool = p; tlForceF32 = false; }
+     ~PoolGuard() { tlPool = nullptr; tlForceF32 = false; }
+   } poolGuard(&gpuHandle->pool);
+-  tlPool->paired = batchSize == 2;
++  tlPool->plan = batchSize == 1 ? 0 : batchSize == 2 ? 1 : batchSize == 4 ? 2 : batchSize == 8 ? 3 : 4;
+   const int trunkC = trunk.trunkNumChannels;
+   auto _tEncode = std::chrono::steady_clock::now();  // marshal done; encoding begins
+
+   // ---- Upload inputs; derive mask from spatial feature 0 (NCHW) ----
+@@ -1415,9 +1414,9 @@
+     wgpu::Buffer out = wgMakeStorage(ctx, nullptr, (size_t)batchSize*nH*vHD*hw, true);
+     // Separate independent QK dot products from the dependent online
+     // softmax. Bound scratch; fall back to linear storage on bigger shapes.
+     const size_t scores = (size_t)batchSize*nH*hw*hw;
+-    if(qHD == 32 && vHD == 32 && !ctx->useFP16 && hw >= 128 && batchSize <= 2 && (size_t)nH*hw*hw <= 2u*1024*1024) {
++    if(qHD == 32 && vHD == 32 && !ctx->useFP16 && hw >= 128 && batchSize <= 8 && (size_t)nH*hw*hw <= 2u*1024*1024) {
+       auto scratch = wgMakeStorage(ctx, nullptr, scores, false);
+       auto params = wgMakeUniform(ctx,p);
+       rec.dispatch("dot32", {params, q, k, scratch}, (hw+63)/64, (hw+3)/4, batchSize*nH);
+       rec.dispatch("online32", {params, scratch, v, maskBuf, out}, (hw+63)/64, 4, batchSize*nH);

@@ -57,7 +57,7 @@ if ! same_gpu_source; then
   fi
   for file in "${gpu_files[@]}"; do cp "$patch_dir/$file" "$SOURCE_DIR/$file"; done
 fi
-for step in single-worker prefetch; do
+for step in single-worker prefetch scout; do
   engine_patch="$ROOT/scripts/katago-browser-$step.patch"
   if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
     git -C "$SOURCE_DIR" apply "$engine_patch"

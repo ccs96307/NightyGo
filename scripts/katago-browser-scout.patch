@@ -1,0 +1,42 @@
+diff --git a/cpp/search/search.h b/cpp/search/search.h
+index 6d7913f..821771d 100644
+--- a/cpp/search/search.h
++++ b/cpp/search/search.h
+@@ -50,6 +50,11 @@ struct SearchThread {
+   Hash128 graphHash;
+   //The path we trace down the graph as we do a playout
+   std::unordered_set<SearchNode*> graphPath;
++#ifdef NIGHTYGO_SINGLE_WORKER
++  // Scout-only exclusions. The authoritative thread leaves both empty.
++  std::vector<std::pair<const SearchNode*, Loc>> predictedEdges;
++  std::unordered_set<const SearchNode*> predictedPath;
++#endif
+
+   //Tracks whether this thread did something that "should" be counted as a playout
+   //for the purpose of playout limits
+diff --git a/cpp/search/searchexplorehelpers.cpp b/cpp/search/searchexplorehelpers.cpp
+index 5b4acac..f63892f 100644
+--- a/cpp/search/searchexplorehelpers.cpp
++++ b/cpp/search/searchexplorehelpers.cpp
+@@ -113,6 +113,10 @@ double Search::getExploreSelectionValueOfChild(
+   float nnPolicyProb = parentPolicyProbs[movePos];
+
+   int32_t childVirtualLosses = child->virtualLosses.load(std::memory_order_acquire);
++#ifdef NIGHTYGO_SINGLE_WORKER
++  if(thread && !thread->predictedPath.empty() && thread->predictedPath.count(child))
++    ++childVirtualLosses;
++#endif
+   int64_t childVisits = child->stats.visits.load(std::memory_order_acquire);
+   double utilityAvg = child->stats.utilityAvg.load(std::memory_order_acquire);
+   double scoreMeanAvg = child->stats.scoreMeanAvg.load(std::memory_order_acquire);
+@@ -449,6 +453,10 @@ void Search::selectBestChildToDescend(
+   );
+
+   bool posesWithChildBuf[NNPos::MAX_NN_POLICY_SIZE] = { }; // Initialize all to false
++#ifdef NIGHTYGO_SINGLE_WORKER
++  for(const auto& edge : thread.predictedEdges)
++    if(edge.first == &node) posesWithChildBuf[getPos(edge.second)] = true;
++#endif
+   bool antiMirror = searchParams.antiMirror && mirroringPla != C_EMPTY && isMirroringSinceSearchStart(thread.history,0);
+
+   double exploreScaling;

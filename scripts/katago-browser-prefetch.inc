@@ -1,4 +1,4 @@
-// A second read-only path down the same KataGo tree shares one GPU dispatch
+// Up to seven read-only descents of the same tree share one GPU submission
 // with the active playout. Only the real SearchThread may expand nodes, consume
 // search randomness, commit visits, or insert postprocessed values in NNCache.
 #include "../search/searchnode.h"
@@ -7,7 +7,13 @@ struct NightyGoPrefetch {
   bool enabled = false;
   bool verified = false;
   bool rejected = false;
-  uint64_t singles = 0, pairs = 0, hits = 0, discarded = 0;
+  uint64_t singles = 0, pairs = 0, quads = 0, octets = 0, hits = 0, discarded = 0;
+  uint64_t verificationSingles = 0;
+  int rows = 1, maxRows = 1, verifiedRows = 0;
+  std::array<bool,9> checked{};
+  static int width(int n) {
+    return n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
+  }
   std::unique_ptr<SearchThread> scout;
   std::vector<std::unique_ptr<NNResultBuf>> pending;
   const ComputeHandle* handle = nullptr;
@@ -45,12 +51,11 @@ struct NightyGoPrefetch {
   // Reuse KataGo's own PUCT selection, never run a concurrent playout: its
   // backup could perturb the next selection and make a fixed budget diverge.
   bool predict(Search& search, const SearchThread& active, NNResultBuf& row) {
-    if(!scout) scout = std::make_unique<SearchThread>(0, search);
     auto& t = *scout;
     t.board = search.rootBoard;
     t.history = search.rootHistory;
     t.pla = search.rootPla;
-    t.rand.copyForPrediction(active.rand);
+
     t.upperBoundVisitsLeft = active.upperBoundVisitsLeft;
     t.shouldCountPlayout = true;
     t.graphPath.clear();
@@ -67,6 +72,10 @@ struct NightyGoPrefetch {
       t.history.makeBoardMoveAssumeLegal(t.board, loc, t.pla, search.rootKoHashTable);
       t.pla = getOpp(t.pla);
       if(index == count) {
+        // Local edge reservations and virtual losses diversify the following
+        // scouts. Never increment a SearchNode counter, even temporarily.
+        t.predictedEdges.emplace_back(node, loc);
+        t.predictedPath.insert(t.graphPath.begin(), t.graphPath.end());
         if(t.history.isGameFinished) return false;
         const auto& p = search.searchParams;
         MiscNNInputParams input;
@@ -90,6 +99,28 @@ struct NightyGoPrefetch {
     return false;
   }
 
+  using Buffer = std::unique_ptr<NNResultBuf>;
+  int collect(Search& search, const SearchThread& active, NNResultBuf& buf,
+              std::array<Buffer,7>& guesses) {
+    if(!scout) scout = std::make_unique<SearchThread>(0, search);
+    scout->rand.copyForPrediction(active.rand);
+    scout->predictedEdges.clear();
+    scout->predictedPath.clear();
+    int n = 0;
+    // Stop on a narrow, terminal or duplicate frontier. Never pad a batch
+    // with copies of the same position or count speculative work as visits.
+    const int attempts = rows == 2 ? 1 : rows*2;
+    for(int i=0; i < attempts && n < rows-1; ++i) {
+      auto guess = std::make_unique<NNResultBuf>();
+      if(!predict(search, active, *guess) || sameRow(buf, *guess) || find(*guess) != pending.end())
+        continue;
+      bool duplicate = false;
+      for(int j=0; j<n; ++j) duplicate |= sameRow(*guesses[j], *guess);
+      if(!duplicate) guesses[n++] = std::move(guess);
+    }
+    return width(n+1);
+  }
+
   static std::shared_ptr<NNOutput> outputFor(const NNResultBuf& buf) {
     auto out = std::make_shared<NNOutput>();
     out->nnXLen = gXLen;
@@ -109,11 +140,21 @@ struct NightyGoPrefetch {
     buf.hasResult = true;
   }
 
-  static bool identical(const NNOutput& a, const NNOutput& b) {
-    auto heads = [](const NNOutput& x) {
-      return std::array<float,9>{x.whiteWinProb,x.whiteLossProb,x.whiteNoResultProb,x.whiteScoreMean,
+  static std::array<float,9> heads(const NNOutput& x) {
+    return {x.whiteWinProb,x.whiteLossProb,x.whiteNoResultProb,x.whiteScoreMean,
         x.whiteScoreMeanSq,x.whiteLead,x.varTimeLeft,x.shorttermWinlossError,x.shorttermScoreError};
-    };
+  }
+
+  static void validateRow(const NNOutput& result) {
+    validateOutput(result);
+    for(const auto v : heads(result))
+      if(!std::isfinite(v)) throw std::runtime_error("Invalid batch value head");
+    if(!result.whiteOwnerMap) throw std::runtime_error("Missing batch ownership");
+    for(int i=0; i < gXLen*gYLen; ++i)
+      if(!std::isfinite(result.whiteOwnerMap[i])) throw std::runtime_error("Invalid batch ownership");
+  }
+
+  static bool identical(const NNOutput& a, const NNOutput& b) {
     const auto x = heads(a), y = heads(b);
     const int hw = gXLen*gYLen;
     return std::memcmp(x.data(), y.data(), x.size()*sizeof(float)) == 0 &&
@@ -125,11 +166,12 @@ struct NightyGoPrefetch {
     clearPosition();
     enabled = false;
     rejected = true;
+    rows = 1;
   }
 
   void forward(NNResultBuf& buf, Search* search, SearchThread* active) {
     if(enabled && (handle != gHandle || !supported())) reject();
-    // Publish the first candidate before paying the one-time dual-row
+    // Publish the first candidate before paying the per-width
     // verification cost. Don't guess during beginSearch or at tiny budgets.
     if(!enabled || !search || !active || search->getRootVisits() < 4 ||
        buf.hasRowMeta || !buf.includeOwnerMap)
@@ -143,66 +185,84 @@ struct NightyGoPrefetch {
       ++hits;
       return;
     }
-    auto next = std::make_unique<NNResultBuf>();
-    bool found = false;
+    std::array<Buffer,7> guesses;
+    int count;
     try {
-      found = predict(*search, *active, *next);
+      count = collect(*search, *active, buf, guesses);
     } catch(const std::exception&) {
-      // An unexpected scout path must not invalidate a real playout.
       reject();
       return single(buf);
     }
-    if(!found || sameRow(buf, *next) || find(*next) != pending.end())
-      return single(buf);
+    if(count == 1) return single(buf);
 
-    auto required = outputFor(buf);
-    auto predicted = outputFor(*next);
-    NNResultBuf* rows[] = {&buf, next.get()};
-    std::vector<NNOutput*> outputs{required.get(), predicted.get()};
+    std::array<NNResultBuf*,8> inputs{&buf};
+    std::array<std::shared_ptr<NNOutput>,8> batch;
     try {
-      NeuralNet::getOutput(gHandle, gInputs, 2, rows, outputs);
-      ++pairs;
-      validateOutput(*required);
-      validateOutput(*predicted);
+      std::vector<NNOutput*> outputs;
+      for(int i=0; i<count; ++i) {
+        if(i) inputs[i] = guesses[i-1].get();
+        batch[i] = outputFor(*inputs[i]);
+        outputs.push_back(batch[i].get());
+      }
+      NeuralNet::getOutput(gHandle, gInputs, count, inputs.data(), outputs);
+      if(count == 2) ++pairs;
+      else if(count == 4) ++quads;
+      else ++octets;
+      for(int i=0; i<count; ++i) validateRow(*batch[i]);
+
+      // Verify every slot on the first dispatch of EACH width. Never allow a
+      // working B2 to vouch for B4 or B8. Compare every output bit, including
+      // all ownership values, pass logit and uncertainty heads.
+      if(!checked[count]) {
+        for(int i=0; i<count; ++i) {
+          single(*inputs[i]);
+          ++verificationSingles;
+          if(!identical(*batch[i], *inputs[i]->result)) {
+            discarded += count-1;
+            return reject(); // buf already holds the verified serial output.
+          }
+        }
+        checked[count] = verified = true;
+        verifiedRows = std::max(verifiedRows, count);
+      }
+      for(int i=1; i<count; ++i) {
+        guesses[i-1]->result = std::move(batch[i]);
+        if(pending.size() >= 16u + 4u*(maxRows-2)) {
+          pending.erase(pending.begin());
+          ++discarded;
+        }
+        pending.push_back(std::move(guesses[i-1]));
+      }
     } catch(const std::exception&) {
       reject();
       return single(buf);
     }
-    // On the first pair verify both slots against single-row execution, in
-    // full, before either result is used. No tolerance or score-only checks.
-    if(!verified) {
-      single(buf);
-      single(*next);
-      if(!identical(*required, *buf.result) || !identical(*predicted, *next->result)) {
-        ++discarded;
-        return reject();
-      }
-      verified = true;
-    }
-    buf.result = std::move(required);
+    buf.result = std::move(batch[0]);
     buf.hasResult = true;
-    next->result = std::move(predicted);
-    if(pending.size() == 16) {
-      pending.erase(pending.begin());
-      ++discarded;
-    }
-    pending.push_back(std::move(next));
   }
 };
 
 static NightyGoPrefetch treePrefetch;
 
-extern "C" KATAEVAL_EXPORT int kgeSetTreePrefetch(int enabled) {
+extern "C" KATAEVAL_EXPORT int kgeSetTreePrefetch(int mode) {
   treePrefetch = NightyGoPrefetch{};
-  treePrefetch.handle = gHandle;
-  treePrefetch.enabled = enabled && NightyGoPrefetch::supported();
-  return treePrefetch.enabled ? 1 : 0;
+  auto& p = treePrefetch;
+  p.handle = gHandle;
+  // Preserve the original 0 / 1 ABI. Positive widths are ceilings, not
+  // permission to exceed the device/model-specific memory and dispatch caps.
+  if((mode == 1 || mode == 2 || mode == 4 || mode == 8) && p.supported()) {
+    p.enabled = true;
+    p.maxRows = p.rows = p.width(std::min(mode == 1 ? 2 : mode, rowsPerEval));
+  }
+  return p.enabled ? 1 : 0;
 }
 
 extern "C" KATAEVAL_EXPORT const char* kgeTreePrefetchStats() {
   static std::string json;
   const auto& p = treePrefetch;
   json = nlohmann::json{{"enabled",p.enabled},{"verified",p.verified},{"rejected",p.rejected},
+    {"rows",p.rows},{"maxRows",p.maxRows},{"verifiedRows",p.verifiedRows},
+    {"verificationSingles",p.verificationSingles},{"quads",p.quads},{"octets",p.octets},
     {"singles",p.singles},{"pairs",p.pairs},{"hits",p.hits},{"pending",p.pending.size()},
     {"discarded",p.discarded}}.dump();
   return json.c_str();

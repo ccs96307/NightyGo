@@ -714,7 +714,32 @@ body.mimi .toast { color: #553321; background: linear-gradient(120deg,#fff1df,#f
 /* Clear, finger-friendly board controls and readable judgment feedback. */
 :root { --font: 17px; }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; padding: 11px 13px; }
+.action-icon { flex: none; width: 1.15em; height: 1.15em; pointer-events: none; }
 .toolbar > .nav-group { gap: 8px; }
+.toolbar .nav-group button, .variation-actions button:has(.action-icon) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+}
+.toolbar .round-button .action-icon, .variation-actions .action-icon { width: 24px; height: 24px; }
+.toolbar .nav-center .round-button, .variation-actions button:has(.action-icon) {
+  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--control-surface);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 13px;
+  transition: background .14s ease, border-color .14s ease, transform .14s ease;
+}
+.toolbar .nav-center .round-button:hover:enabled, .variation-actions button:hover:enabled:has(.action-icon) {
+  color: var(--action-text);
+  border-color: var(--action-text);
+  background: var(--feedback-surface);
+}
+.toolbar .nav-center .round-button:active:enabled { transform: scale(.94); }
+.toolbar .nav-center .round-button:disabled { opacity: .51; cursor: not-allowed; }
 .toolbar .tool-button {
   min-height: 46px;
   padding: 10px 15px;
@@ -734,8 +759,7 @@ body.mimi .toast { color: #553321; background: linear-gradient(120deg,#fff1df,#f
 .toolbar .tool-button.overlay-toggle::before { content: "◉"; font-size: 1.08em; line-height: 1; color: #9aacc8; }
 .toolbar .tool-button.overlay-toggle[aria-pressed="true"] { color: #f5fffc; border-color: rgba(119,226,201,.62); background: linear-gradient(135deg, #176b64, #2d5575); box-shadow: 0 5px 18px rgba(69,180,158,.18); }
 .toolbar .tool-button.overlay-toggle[aria-pressed="true"]::before { color: #a9ffe8; }
-.toolbar .round-button { width: 44px; height: 44px; min-width: 44px; font-size: 1.2rem; border: 1px solid rgba(177,198,233,.14); background: rgba(20,29,46,.74); }
-.toolbar #move-position { min-width: 66px; text-align: center; font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.toolbar #move-position { color: var(--text); min-width: 66px; text-align: center; font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .board-estimate {
   position: absolute;
   z-index: 3;
@@ -767,6 +791,8 @@ body.mimi .board-estimate { color: #593c2d; border-color: #efcfb8; background: r
   .toolbar { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
   .toolbar > .nav-group:first-child, .toolbar > .nav-group.nav-center { grid-column: 1 / -1; justify-content: center; }
   .toolbar .nav-group:first-child { justify-content: space-between; }
+  .toolbar > .nav-group.nav-center { gap: clamp(3px, 1.35vw, 8px); }
+  .toolbar #move-position { min-width: 0; overflow-wrap: anywhere; }
   .toolbar .tool-button { justify-content: center; min-width: 0; padding-inline: 8px; font-size: .91rem; }
   .board-estimate { top: 9px; left: 9px; padding: 8px 10px; font-size: .82rem; }
 }

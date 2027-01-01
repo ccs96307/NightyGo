@@ -1,0 +1,19 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -266,8 +266,16 @@
+   std::vector<wgpu::FeatureName> feats;
+   if(gotFP16) feats.push_back(wgpu::FeatureName::ShaderF16);
+   if(gotSubgroups) feats.push_back(wgpu::FeatureName::Subgroups);
+   wgpu::DeviceDescriptor devDesc{};
++#ifdef __EMSCRIPTEN__
++  devDesc.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous,
++    [](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView) {
++      // Do not revive a failed device request or an instance being torn down.
++      if(reason == wgpu::DeviceLostReason::Unknown || reason == wgpu::DeviceLostReason::Destroyed)
++        EM_ASM({ self.postMessage({type:'deviceLost'}); });
++    });
++#endif
+   devDesc.requiredFeatureCount = feats.size();
+   devDesc.requiredFeatures = feats.data();
+   wgpu::Device result = nullptr;
+   std::atomic<bool> done{false};

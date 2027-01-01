@@ -3,7 +3,7 @@
 #include "../program/setup.h"
 
 #ifdef __EMSCRIPTEN__
-#include <compat/malloc.h>
+#include <malloc.h>
 #include <emscripten/heap.h>
 
 // Linear memory never shrinks after a large model is unpacked. Measure

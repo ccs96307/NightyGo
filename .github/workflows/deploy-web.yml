@@ -70,6 +70,9 @@ jobs:
             --output /dev/null http://127.0.0.1:8000/engine-worker.js
           node scripts/browser-tests/variation.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
           node scripts/browser-tests/model-reuse.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
+          node scripts/browser-tests/file-actions.mjs
+          node scripts/browser-tests/live-territory.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
+          node scripts/browser-tests/device-loss.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
           node scripts/browser-tests/model-cancel.mjs
           node scripts/browser-tests/theme.mjs http://127.0.0.1:8000/
           node scripts/browser-tests/candidate-ranks.mjs --url http://127.0.0.1:8000/ \

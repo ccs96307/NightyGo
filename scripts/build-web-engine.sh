@@ -46,9 +46,9 @@ same_gpu_source() {
   done
 }
 known_revision=0
-for step in weights gpu-limits transformer readback wide-bottleneck rms-prefetch online-attention vector-projection paired-bindings deep-tile grouped grouped fused-residual attention-keys multi-pool preload device-lost; do
+for step in weights gpu-limits transformer readback wide-bottleneck rms-prefetch online-attention vector-projection paired-bindings deep-tile grouped fused-residual attention-keys multi-pool preload device-lost; do
   if same_gpu_source; then known_revision=1; fi
-  (cd "$patch_dir" && patch --batch --fuzz=0 --silent -p1 < "$ROOT/scripts/katago-browser-$step.patch")
+  (cd "$patch_dir" && patch --batch --forward --fuzz=0 --silent -p1 < "$ROOT/scripts/katago-browser-$step.patch")
 done
 if ! same_gpu_source; then
   if [[ "$known_revision" != 1 ]]; then

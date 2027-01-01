@@ -1,0 +1,38 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -554,9 +554,13 @@
+         if(buffers[i].Get() != b[i].Get()) return false;
+       return true;
+     }
+   };
+-  std::vector<Bindings> bindings;
++  // The tree alternates one and two rows. A single last-seen table
++  // rebuilds hundreds of groups on each transition. Still verify exact
++  // buffer identities (the pool may have grown) and cap the two tables.
++  std::vector<Bindings> bindings, pairedBindings;
++  bool paired = false;
+   std::map<std::string,wgpu::Buffer> constants;
+   // GPU-written activations can be overwritten after the block's residual
+   // add. CPU uploads and uniforms must survive until the queue is submitted.
+   std::vector<size_t> scratch;
+@@ -763,9 +767,9 @@
+       throw StringError(string("WebGPU dispatch exceeds the adapter workgroup limit: ") + entryPoint);
+     wgpu::ComputePipeline pipeline = ctx->getPipeline(entryPoint, tlForceF32);
+     BufferPool::Bindings* cached = nullptr;
+     if(tlPool && keepAlive.size() < 2048) {
+-      auto& bindings = tlPool->bindings;
++      auto& bindings = tlPool->paired ? tlPool->pairedBindings : tlPool->bindings;
+       if(bindings.size() <= keepAlive.size()) bindings.emplace_back();
+       cached = &bindings[keepAlive.size()];
+     }
+     wgpu::BindGroup bindGroup;
+@@ -1131,8 +1135,9 @@
+   struct PoolGuard {
+     PoolGuard(BufferPool* p) { p->reset(); tlPool = p; tlForceF32 = false; }
+     ~PoolGuard() { tlPool = nullptr; tlForceF32 = false; }
+   } poolGuard(&gpuHandle->pool);
++  tlPool->paired = batchSize == 2;
+   const int trunkC = trunk.trunkNumChannels;
+   auto _tEncode = std::chrono::steady_clock::now();  // marshal done; encoding begins
+
+   // ---- Upload inputs; derive mask from spatial feature 0 (NCHW) ----

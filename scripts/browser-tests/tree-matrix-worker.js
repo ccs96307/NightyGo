@@ -30,6 +30,16 @@ async function run({file, expectedHash, positions, mode, visits}) {
   }
   const limit = m._kgeInferenceBatchLimit();
   if (!m._kgeBackendIsGpu() || limit < 8) throw Error('Eight hardware rows required, got '+limit);
+  // Hold the eight-row allocation fixed to simulate a convolutional net whose
+  // model limit exceeds the adapter's safe width. Restore the explicit B8
+  // hint before running the matrix, including the unbounded adaptive mode.
+  for (const hint of [1, 2, 4, 8]) {
+    m._kgeSetTransformerRows(hint);
+    for (const requested of [-1, 8]) {
+      if (m._kgeSetTreePrefetch(requested) !== Number(hint > 1) || stats().maxRows !== hint)
+        throw Error('Incorrect prefetch limit for adapter hint '+hint+' and mode '+requested);
+    }
+  }
   if (m._kgeSetTreePrefetch(mode) !== Number(mode !== 0)) throw Error('Cannot set prefetch mode '+mode);
 
   function prepare({moves,toPlay,rules,komi,handicap}) {

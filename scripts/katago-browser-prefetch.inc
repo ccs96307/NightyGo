@@ -88,8 +88,13 @@ struct NightyGoPrefetch : NightyGoBatchTuner {
     scout.reset();
   }
 
-  static bool supported() {
-    return gHandle && kgeBackendIsGpu() && rowsPerEval >= 2 &&
+  // rowsPerEval is an allocation limit. Convolutional models can allocate
+  // more rows than the adapter hint permits for speculative inference.
+  static int ceiling() { return width(std::min(transformerRows, rowsPerEval)); }
+
+  bool supported() const {
+    const int limit = ceiling();
+    return gHandle && kgeBackendIsGpu() && limit >= 2 && maxRows <= limit &&
            !gWantFp16 && !NeuralNet::isUsingFP16(gHandle);
   }
 
@@ -335,7 +340,7 @@ extern "C" KATAEVAL_EXPORT int kgeSetTreePrefetch(int mode) {
     p.enabled = true;
     p.adaptive = mode == -1;
     const int requested = p.adaptive ? 8 : mode == 1 ? 2 : mode;
-    p.maxRows = p.width(std::min(requested, rowsPerEval));
+    p.maxRows = std::min(requested, p.ceiling());
     p.rows = p.adaptive ? 2 : p.maxRows;
   }
   return p.enabled ? 1 : 0;

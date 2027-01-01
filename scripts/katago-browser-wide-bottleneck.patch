@@ -1,0 +1,25 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1421,17 +1421,20 @@
+       else if(kindAndBlock.first == NESTED_BOTTLENECK_BLOCK_KIND) {
+         const NestedBottleneckResidualBlockDesc* b = (const NestedBottleneckResidualBlockDesc*)kindAndBlock.second.get();
+         int bottleC = b->preConv.outChannels;
++        // A fused scalar 16x16 GEMM repeats SiLU for every output tile.
++        // Wide FP32 layers win by activating once and using register tiles.
++        const bool fuseNarrow = useFusion && (ctx->useFP16 || bottleC < 128 || !useTiledGemm);
+         bool pre1x1  = b->preConv.convXSize == 1 && b->preConv.convYSize == 1;
+         bool post1x1 = b->postConv.convXSize == 1 && b->postConv.convYSize == 1;
+         // m = preConv(act(preBN(x)))         -- project down (fused if 1x1)
+         wgpu::Buffer mid;
+-        if(useFusion && pre1x1) mid = convBnAct1x1(bx, C, bottleC, b->preConv, b->preBN, b->preActivation.activation);
++        if(fuseNarrow && pre1x1) mid = convBnAct1x1(bx, C, bottleC, b->preConv, b->preBN, b->preActivation.activation);
+         else { wgpu::Buffer pre = bnAct(bx, C, b->preBN, b->preActivation.activation); mid = conv(pre, C, bottleC, b->preConv); }
+         // sub-blocks at bottleneck width, in place on mid
+         applyBlocks(b->blocks, mid, bottleC);
+         // x += postConv(act(postBN(m)))      -- project up, residual to x
+         wgpu::Buffer fin;
+-        if(useFusion && post1x1) fin = convBnAct1x1(mid, bottleC, C, b->postConv, b->postBN, b->postActivation.activation);
++        if(fuseNarrow && post1x1) fin = convBnAct1x1(mid, bottleC, C, b->postConv, b->postBN, b->postActivation.activation);
+         else { wgpu::Buffer post = bnAct(mid, bottleC, b->postBN, b->postActivation.activation); fin = conv(post, bottleC, C, b->postConv); }
+         addInPlace(bx, fin, (size_t)batchSize*C*hw);
+       }

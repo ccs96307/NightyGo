@@ -1,0 +1,86 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1392,9 +1392,9 @@
+   auto residual = [&](wgpu::Buffer dst, wgpu::Buffer in, int inC, int outC, const std::vector<float>& W) {
+     if(useTiledGemm && !ctx->useFP16 && inC%32 == 0 && outC%32 == 0 && outC>=128 && hw>=128 &&
+        strcmp(gemmKernel,"tiledGemmRT") == 0) {
+       TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw,1u,0u,0u,0u};
+-      rec.dispatch("projectAdd",{wgMakeUniform(ctx,p),in,wbuf(W),dst},outC/32,(hw+31)/32,batchSize);
++      rec.dispatch("projectAdd",{wgMakeUniform(ctx,p),in,wbuf(W),dst},outC/32,(hw+15)/16,batchSize);
+     }
+     else addInPlace(dst,proj(in,inC,outC,W),(size_t)batchSize*outC*hw);
+   };
+   auto rope = [&](wgpu::Buffer data, int numHeads, int headDim, int numPairs, int numKVHeads, bool learnable, wgpu::Buffer cosB, wgpu::Buffer sinB) {
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -581,22 +581,59 @@
+     rtOut[idx + 3u*rt.hw] = STO(c[3].w);
+   }
+ }
+
+-// Finish the full ordered sum before adding the residual once.
++// Narrow residual tile: expose more workgroups when the output
++// projection is narrow and K is long. Preserve the FP32 dependency chain.
+ @compute @workgroup_size(8,8)
+ fn projectAdd(@builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_id) lid : vec3u,
+               @builtin(local_invocation_index) tid : u32) {
+-  let c = projectTile(wid,lid,tid,0u);
+-  let outC = (wid.x*8u + lid.y)*4u;
+-  for (var i=0u; i<4u; i++) {
+-    let xy = wid.y*32u + lid.x + i*8u;
+-    if (xy < rt.hw) {
+-      for (var ch=0u; ch<4u; ch++) {
+-        let dst = (wid.z*rt.outC + outC + ch)*rt.hw + xy;
+-        rtOut[dst] = STO(f32(rtOut[dst]) + c[i][ch]);
+-      }
+-    }
++  let x = wid.y * 16u;
++  let o = wid.x * 8u;
++  let input = wid.z * rt.inC * rt.hw;
++  let stride = rt.outC / 4u;
++  var c0 = vec4f(0);
++  var c1 = vec4f(0);
++  for (var t = 0u; t < rt.inC; t += 32u) {
++    for (var e = tid; e < 256u; e += 64u) {
++      projW[e] = pw[(t + e / 8u) * stride + o + e%8u];
++    }
++    for (var e = tid; e < 512u; e += 64u) {
++      let xy = x + e % 16u;
++      var value = 0.0;
++      if (xy < rt.hw) { value = f32(rtIn[input + (t + e / 16u) * rt.hw + xy]); }
++      projX[e] = value;
++    }
++    workgroupBarrier();
++    for (var k = 0u; k < 32u; k += 4u) {
++      let w0 = projW[(k+0u)*8u + lid.y];
++      c0 += w0 * projX[(k+0u)*16u + lid.x + 0u];
++      c1 += w0 * projX[(k+0u)*16u + lid.x + 8u];
++      let w1 = projW[(k+1u)*8u + lid.y];
++      c0 += w1 * projX[(k+1u)*16u + lid.x + 0u];
++      c1 += w1 * projX[(k+1u)*16u + lid.x + 8u];
++      let w2 = projW[(k+2u)*8u + lid.y];
++      c0 += w2 * projX[(k+2u)*16u + lid.x + 0u];
++      c1 += w2 * projX[(k+2u)*16u + lid.x + 8u];
++      let w3 = projW[(k+3u)*8u + lid.y];
++      c0 += w3 * projX[(k+3u)*16u + lid.x + 0u];
++      c1 += w3 * projX[(k+3u)*16u + lid.x + 8u];
++    }
++    workgroupBarrier();
++  }
++  if (x + lid.x + 0u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 0u;
++    rtOut[idx + 0u*rt.hw] += STO(c0.x);
++    rtOut[idx + 1u*rt.hw] += STO(c0.y);
++    rtOut[idx + 2u*rt.hw] += STO(c0.z);
++    rtOut[idx + 3u*rt.hw] += STO(c0.w);
++  }
++  if (x + lid.x + 8u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 8u;
++    rtOut[idx + 0u*rt.hw] += STO(c1.x);
++    rtOut[idx + 1u*rt.hw] += STO(c1.y);
++    rtOut[idx + 2u*rt.hw] += STO(c1.z);
++    rtOut[idx + 3u*rt.hw] += STO(c1.w);
+   }
+ }
+
+ @compute @workgroup_size(8, 8)

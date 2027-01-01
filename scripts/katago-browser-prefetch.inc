@@ -3,19 +3,82 @@
 // search randomness, commit visits, or insert postprocessed values in NNCache.
 #include "../search/searchnode.h"
 
-struct NightyGoPrefetch {
+// Compare actual time per useful row, never per speculative row. A width
+// change starts a new cohort so that later hits cannot inflate its gains.
+struct NightyGoBatchTuner {
+  bool adaptive = false;
+  int rows = 1, maxRows = 1;
+  uint64_t generation = 0, upshifts = 0, downshifts = 0;
+  int dispatches = 0, reused = 0, cooldown = 0, underfilled = 0;
+  double elapsed = 0, singleMs = 0, batchMs = 0;
+  std::array<double,9> cost{};
+
+  void serial(double ms) {
+    singleMs += ms;
+    if(!adaptive || ms <= 0) return;
+    // Bound the impact of an OS stall on the single-row baseline.
+    auto& baseline = cost[1];
+    baseline = baseline ? 0.8*baseline + 0.2*std::clamp(ms,baseline/2,baseline*2) : ms;
+  }
+
+  void sample(int count, double ms) {
+    batchMs += ms;
+    if(!adaptive) return;
+    ++dispatches;
+    elapsed += ms;
+    if(count < rows) ++underfilled;
+  }
+
+  void choose() {
+    if(!adaptive) return;
+    if(cooldown > 0) --cooldown;
+    int next = rows;
+    if(rows == 1) {
+      if(!cooldown && cost[1] > 0 && cost[1]*2 <= 600) next = 2;
+    } else if(dispatches >= 12 && cost[1] > 0 && elapsed > 0) {
+      const double effective = elapsed/(dispatches + reused);
+      const double smaller = cost[rows/2] > 0 ? std::min(cost[1],cost[rows/2]) : cost[1];
+      // Require a measurable gain to adopt a new width. Once selected,
+      // tolerate small timing variations instead of oscillating.
+      if(effective > smaller*(cost[rows] ? 1.05 : 0.98) ||
+         (rows > 2 && underfilled*2 > dispatches)) {
+        next = rows/2;
+        cooldown = 192;
+        cost[rows] = 0;
+      } else {
+        cost[rows] = effective;
+        // Avoid a long uninterruptible first-use serial validation.
+        if(!cooldown && rows < maxRows && cost[1]*rows*2 <= 600)
+          next = rows*2;
+      }
+    } else return;
+    if(next > rows) ++upshifts;
+    if(next < rows) ++downshifts;
+    rows = next;
+    ++generation;
+    elapsed = 0;
+    dispatches = reused = underfilled = 0;
+  }
+};
+
+struct NightyGoPrefetch : NightyGoBatchTuner {
+  using Clock = std::chrono::steady_clock;
+  static double since(Clock::time_point start) {
+    return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+  }
   bool enabled = false;
   bool verified = false;
   bool rejected = false;
   uint64_t singles = 0, pairs = 0, quads = 0, octets = 0, hits = 0, discarded = 0;
   uint64_t verificationSingles = 0;
-  int rows = 1, maxRows = 1, verifiedRows = 0;
+  int verifiedRows = 0;
   std::array<bool,9> checked{};
   static int width(int n) {
     return n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
   }
   std::unique_ptr<SearchThread> scout;
-  std::vector<std::unique_ptr<NNResultBuf>> pending;
+  struct Entry { std::unique_ptr<NNResultBuf> row; uint64_t cohort; };
+  std::vector<Entry> pending;
   const ComputeHandle* handle = nullptr;
 
   void clearPosition() {
@@ -44,7 +107,7 @@ struct NightyGoPrefetch {
   }
 
   auto find(const NNResultBuf& row) {
-    return std::find_if(pending.begin(), pending.end(), [&](const auto& p){ return sameRow(*p, row); });
+    return std::find_if(pending.begin(), pending.end(), [&](const auto& p){ return sameRow(*p.row, row); });
   }
 
   // At this point the real playout's virtual losses are already installed.
@@ -133,7 +196,10 @@ struct NightyGoPrefetch {
     auto out = outputFor(buf);
     NNResultBuf* input = &buf;
     std::vector<NNOutput*> outputs{out.get()};
+    const auto start = Clock::now();
     NeuralNet::getOutput(gHandle, gInputs, 1, &input, outputs);
+    // Skip cold model compilation when measuring the serial baseline.
+    if(singles > 0) serial(since(start));
     ++singles;
     validateOutput(*out);
     buf.result = std::move(out);
@@ -167,6 +233,7 @@ struct NightyGoPrefetch {
     enabled = false;
     rejected = true;
     rows = 1;
+    adaptive = false;
   }
 
   void forward(NNResultBuf& buf, Search* search, SearchThread* active) {
@@ -179,12 +246,16 @@ struct NightyGoPrefetch {
     auto cached = find(buf);
     if(cached != pending.end()) {
       // NNEvaluator normalizes this exact output in place. Never share it.
-      buf.result = std::move((*cached)->result);
+      if(adaptive && cached->cohort == generation) ++reused;
+      buf.result = std::move(cached->row->result);
       pending.erase(cached);
       buf.hasResult = true;
       ++hits;
       return;
     }
+    choose();
+    if(rows == 1) return single(buf);
+    const auto start = Clock::now();
     std::array<Buffer,7> guesses;
     int count;
     try {
@@ -193,7 +264,11 @@ struct NightyGoPrefetch {
       reject();
       return single(buf);
     }
-    if(count == 1) return single(buf);
+    if(count == 1) {
+      single(buf);
+      sample(1, since(start));
+      return;
+    }
 
     std::array<NNResultBuf*,8> inputs{&buf};
     std::array<std::shared_ptr<NNOutput>,8> batch;
@@ -209,6 +284,7 @@ struct NightyGoPrefetch {
       else if(count == 4) ++quads;
       else ++octets;
       for(int i=0; i<count; ++i) validateRow(*batch[i]);
+      sample(count, since(start));
 
       // Verify every slot on the first dispatch of EACH width. Never allow a
       // working B2 to vouch for B4 or B8. Compare every output bit, including
@@ -231,7 +307,7 @@ struct NightyGoPrefetch {
           pending.erase(pending.begin());
           ++discarded;
         }
-        pending.push_back(std::move(guesses[i-1]));
+        pending.push_back({std::move(guesses[i-1]),generation});
       }
     } catch(const std::exception&) {
       reject();
@@ -250,9 +326,12 @@ extern "C" KATAEVAL_EXPORT int kgeSetTreePrefetch(int mode) {
   p.handle = gHandle;
   // Preserve the original 0 / 1 ABI. Positive widths are ceilings, not
   // permission to exceed the device/model-specific memory and dispatch caps.
-  if((mode == 1 || mode == 2 || mode == 4 || mode == 8) && p.supported()) {
+  if((mode == -1 || mode == 1 || mode == 2 || mode == 4 || mode == 8) && p.supported()) {
     p.enabled = true;
-    p.maxRows = p.rows = p.width(std::min(mode == 1 ? 2 : mode, rowsPerEval));
+    p.adaptive = mode == -1;
+    const int requested = p.adaptive ? 8 : mode == 1 ? 2 : mode;
+    p.maxRows = p.width(std::min(requested, rowsPerEval));
+    p.rows = p.adaptive ? 2 : p.maxRows;
   }
   return p.enabled ? 1 : 0;
 }
@@ -261,6 +340,8 @@ extern "C" KATAEVAL_EXPORT const char* kgeTreePrefetchStats() {
   static std::string json;
   const auto& p = treePrefetch;
   json = nlohmann::json{{"enabled",p.enabled},{"verified",p.verified},{"rejected",p.rejected},
+    {"adaptive",p.adaptive},{"upshifts",p.upshifts},{"downshifts",p.downshifts},
+    {"singleMs",p.singleMs},{"batchMs",p.batchMs},{"baselineMs",p.cost[1]},
     {"rows",p.rows},{"maxRows",p.maxRows},{"verifiedRows",p.verifiedRows},
     {"verificationSingles",p.verificationSingles},{"quads",p.quads},{"octets",p.octets},
     {"singles",p.singles},{"pairs",p.pairs},{"hits",p.hits},{"pending",p.pending.size()},

@@ -5,9 +5,9 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../engine-worker.js', import.meta.url), 'utf8');
 
-function workerFixture({emptyFirst = false} = {}) {
+function workerFixture({emptyFirst = false, retained = 0} = {}) {
   const messages = [], timers = [];
-  let now = 0, visits = 0;
+  let now = 0, visits = retained;
   const self = {postMessage: data => messages.push(data)};
   const context = vm.createContext({self, importScripts() {}, setTimeout: fn => timers.push(fn),
     performance: {now: () => ++now}});
@@ -205,4 +205,16 @@ test('memory pressure preserves real visits, pauses live work and rejects a fixe
   assert.equal(result.memoryPaused,true);
   assert.equal(updates[0].rootVisits,7312);
   await assert.rejects(analyze(request(2), null, ()=>false), /search memory limit/);
+});
+
+test('promoted subtree publishes real candidates before one more playout completes', async () => {
+  const worker = workerFixture({retained:64});
+  worker.post({...request(1),continuous:true});
+  await new Promise(resolve => setImmediate(resolve));
+  const first = worker.messages[0];
+  assert.equal(first.rootVisits,64);
+  assert.equal(first.candidates.length,2);
+  worker.post({type:'stopAnalysis',throughRequestId:1});
+  await worker.tick();
+  await worker.done();
 });

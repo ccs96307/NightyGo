@@ -299,6 +299,15 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
   let count = await advanceTree(0), batch = 1, lastPublished = -Infinity;
   let nextMemoryCheck = 0;
   const measure = continuous ? performanceWindow(count) : null;
+  // When KataGo promoted a searched child, the subtree already belongs to
+  // this exact board. Publish it before waiting for another GPU dispatch.
+  if (continuous && count > 1 && !shouldStop()) {
+    latest = treeSnapshot(toPlay);
+    if (latest.candidates.length) {
+      onUpdate?.({type:'analysisRoot',round:1,...latest});
+      lastPublished = performance.now();
+    }
+  }
   // The budget is for the entire root. A resumed round adds visits to the
   // retained tree, whose children all come from the same instant in time.
   do {

@@ -1,0 +1,191 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1342,8 +1342,39 @@
+       ProjParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw};
+       rec.dispatch("proj1x1", {wgMakeUniform(ctx,p), in, wbuf(W), out}, (uint32_t)((outElts+63)/64));
+     }
+     return out;
++  };
++  // Group only equal-shaped projections. Stack read-only matrices once on
++  // the GPU, not in WASM memory. Separate outputs can go directly into RoPE,
++  // attention or the gate without splitting or copying an activation.
++  auto grouped = [&](wgpu::Buffer in, int inC, int outC,
++                     const std::vector<float>& first, const std::vector<float>& second,
++                     const std::vector<float>* third, wgpu::Buffer& x, wgpu::Buffer& y, wgpu::Buffer& z) {
++    const uint32_t planes = third ? 3 : 2;
++    const size_t bytes = first.size()*sizeof(float);
++    if(!useTiledGemm || ctx->useFP16 || inC%32 || outC%32 || outC<128 || hw<128 ||
++       strcmp(gemmKernel,"tiledGemmRT") != 0 || bytes*planes > ctx->deviceLimits.maxStorageBufferBindingSize ||
++       first.size() != size_t(inC)*outC || second.size()!=first.size() ||
++       (third && third->size()!=first.size())) return false;
++    auto& cache = gpuHandle->weightCache;
++    auto it = cache.find(first.data());
++    if(it == cache.end()) {
++      auto weights = wgMakeStorage(ctx,nullptr,first.size()*planes,false,false);
++      ctx->queue.WriteBuffer(weights,0,first.data(),bytes);
++      ctx->queue.WriteBuffer(weights,bytes,second.data(),bytes);
++      if(third) ctx->queue.WriteBuffer(weights,2*bytes,third->data(),bytes);
++      it = cache.emplace(first.data(),weights).first;
++    }
++    const size_t elements = size_t(batchSize)*outC*hw;
++    x = wgMakeStorage(ctx,nullptr,elements,true);
++    y = wgMakeStorage(ctx,nullptr,elements,true);
++    // A disjoint dummy binding keeps a single pipeline for both shapes.
++    z = wgMakeStorage(ctx,nullptr,third ? elements : 1,true);
++    TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw,1u,0u,0u,0u};
++    rec.dispatch("projectGroup",{wgMakeUniform(ctx,p),in,it->second,x,y,z},
++                 outC/32,(hw+31)/32,batchSize*planes);
++    return true;
+   };
+   auto rope = [&](wgpu::Buffer data, int numHeads, int headDim, int numPairs, int numKVHeads, bool learnable, wgpu::Buffer cosB, wgpu::Buffer sinB) {
+     RopeParamsHost p{(uint32_t)batchSize,(uint32_t)numHeads,(uint32_t)headDim,(uint32_t)numPairs,(uint32_t)hw,(uint32_t)numKVHeads,learnable?1u:0u,0u};
+     size_t total = (size_t)batchSize*numHeads*numPairs*hw;
+@@ -1463,11 +1494,15 @@
+         int nH = a->numHeads, nKV = a->numKVHeads, qHD = a->qHeadDim, vHD = a->vHeadDim;
+         int qTot = nH*qHD, kTot = nKV*qHD, vTot = nKV*vHD;
+         // preLN (transformer RMSNorm: weight only, no beta/act), then q/k/v projections.
+         wgpu::Buffer normed = rmsNorm(bx, C, a->preLN.weight, nullptr, ACTIVATION_IDENTITY, a->preLN.epsilon);
+-        wgpu::Buffer q = proj(normed, C, qTot, a->qProj.weights);
+-        wgpu::Buffer k = proj(normed, C, kTot, a->kProj.weights);
+-        wgpu::Buffer v = proj(normed, C, vTot, a->vProj.weights);
++        wgpu::Buffer q,k,v;
++        if(qTot != kTot || qTot != vTot ||
++           !grouped(normed,C,qTot,a->qProj.weights,a->kProj.weights,&a->vProj.weights,q,k,v)) {
++          q = proj(normed,C,qTot,a->qProj.weights);
++          k = proj(normed,C,kTot,a->kProj.weights);
++          v = proj(normed,C,vTot,a->vProj.weights);
++        }
+         if(a->useRope) {
+           auto& cache = gpuHandle->ropeCache;
+           auto it = cache.find(a);
+           if(it == cache.end()) {
+@@ -1499,10 +1534,13 @@
+       else {  // TRANSFORMER_FFN_BLOCK_KIND (SwiGLU)
+         const TransformerFFNDesc* f = (const TransformerFFNDesc*)kindAndBlock.second.get();
+         int ffnC = f->ffnChannels;
+         wgpu::Buffer normed = rmsNorm(bx, C, f->preLN.weight, nullptr, ACTIVATION_IDENTITY, f->preLN.epsilon);
+-        wgpu::Buffer a1 = proj(normed, C, ffnC, f->linear1.weights);
+-        wgpu::Buffer gate = proj(normed, C, ffnC, f->linearGate.weights);
++        wgpu::Buffer a1,gate,unused;
++        if(!grouped(normed,C,ffnC,f->linear1.weights,f->linearGate.weights,nullptr,a1,gate,unused)) {
++          a1 = proj(normed,C,ffnC,f->linear1.weights);
++          gate = proj(normed,C,ffnC,f->linearGate.weights);
++        }
+         wgpu::Buffer hidden = swiglu(a1, gate, (size_t)batchSize*ffnC*hw);  // silu(a1)*gate
+         wgpu::Buffer out = proj(hidden, ffnC, C, f->linear2.weights);
+         addInPlace(bx, out, (size_t)batchSize*C*hw);
+       }
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -495,11 +495,12 @@
+ // in increasing channel order, with no cross-lane reduction.
+ @group(0) @binding(2) var<storage, read> pw : array<vec4<f32>>;
+ var<workgroup> projW : array<vec4f, 256>;
+ var<workgroup> projX : array<f32, 1024>;
+-@compute @workgroup_size(8, 8)
+-fn project(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>,
+-           @builtin(local_invocation_index) tid : u32) {
++@group(0) @binding(4) var<storage, read_write> secondPlane : array<STO>;
++@group(0) @binding(5) var<storage, read_write> thirdPlane : array<STO>;
++
++fn projectTile(wid : vec3u, lid : vec3u, tid : u32, base : u32) -> array<vec4f,4> {
+   let x = wid.y * 32u;
+   let o = wid.x * 8u;
+   let input = wid.z * rt.inC * rt.hw;
+   let stride = rt.outC / 4u;
+@@ -508,9 +509,9 @@
+   var c2 = vec4f(0);
+   var c3 = vec4f(0);
+   for (var t = 0u; t < rt.inC; t += 32u) {
+     for (var e = tid; e < 256u; e += 64u) {
+-      projW[e] = pw[(t + e / 8u) * stride + o + e%8u];
++      projW[e] = pw[base + (t + e / 8u) * stride + o + e%8u];
+     }
+     for (var e = tid; e < 1024u; e += 64u) {
+       let xy = x + e % 32u;
+       var value = 0.0;
+@@ -541,35 +542,68 @@
+       c3 += w3 * projX[(k+3u)*32u + lid.x + 24u];
+     }
+     workgroupBarrier();
+   }
++  return array<vec4f,4>(c0,c1,c2,c3);
++}
++
++@compute @workgroup_size(8, 8)
++fn project(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>,
++           @builtin(local_invocation_index) tid : u32) {
++  let c = projectTile(wid,lid,tid,0u);
++  let x = wid.y * 32u;
++  let o = wid.x * 8u;
+   if (x + lid.x + 0u < rt.hw) {
+     let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 0u;
+-    rtOut[idx + 0u*rt.hw] = STO(c0.x);
+-    rtOut[idx + 1u*rt.hw] = STO(c0.y);
+-    rtOut[idx + 2u*rt.hw] = STO(c0.z);
+-    rtOut[idx + 3u*rt.hw] = STO(c0.w);
++    rtOut[idx + 0u*rt.hw] = STO(c[0].x);
++    rtOut[idx + 1u*rt.hw] = STO(c[0].y);
++    rtOut[idx + 2u*rt.hw] = STO(c[0].z);
++    rtOut[idx + 3u*rt.hw] = STO(c[0].w);
+   }
+   if (x + lid.x + 8u < rt.hw) {
+     let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 8u;
+-    rtOut[idx + 0u*rt.hw] = STO(c1.x);
+-    rtOut[idx + 1u*rt.hw] = STO(c1.y);
+-    rtOut[idx + 2u*rt.hw] = STO(c1.z);
+-    rtOut[idx + 3u*rt.hw] = STO(c1.w);
++    rtOut[idx + 0u*rt.hw] = STO(c[1].x);
++    rtOut[idx + 1u*rt.hw] = STO(c[1].y);
++    rtOut[idx + 2u*rt.hw] = STO(c[1].z);
++    rtOut[idx + 3u*rt.hw] = STO(c[1].w);
+   }
+   if (x + lid.x + 16u < rt.hw) {
+     let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 16u;
+-    rtOut[idx + 0u*rt.hw] = STO(c2.x);
+-    rtOut[idx + 1u*rt.hw] = STO(c2.y);
+-    rtOut[idx + 2u*rt.hw] = STO(c2.z);
+-    rtOut[idx + 3u*rt.hw] = STO(c2.w);
++    rtOut[idx + 0u*rt.hw] = STO(c[2].x);
++    rtOut[idx + 1u*rt.hw] = STO(c[2].y);
++    rtOut[idx + 2u*rt.hw] = STO(c[2].z);
++    rtOut[idx + 3u*rt.hw] = STO(c[2].w);
+   }
+   if (x + lid.x + 24u < rt.hw) {
+     let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 24u;
+-    rtOut[idx + 0u*rt.hw] = STO(c3.x);
+-    rtOut[idx + 1u*rt.hw] = STO(c3.y);
+-    rtOut[idx + 2u*rt.hw] = STO(c3.z);
+-    rtOut[idx + 3u*rt.hw] = STO(c3.w);
++    rtOut[idx + 0u*rt.hw] = STO(c[3].x);
++    rtOut[idx + 1u*rt.hw] = STO(c[3].y);
++    rtOut[idx + 2u*rt.hw] = STO(c[3].z);
++    rtOut[idx + 3u*rt.hw] = STO(c[3].w);
++  }
++}
++
++@compute @workgroup_size(8, 8)
++fn projectGroup(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>,
++           @builtin(local_invocation_index) tid : u32) {
++  // Independent Q/K/V or SwiGLU planes share one activation tensor.
++  let plane = wid.z / rt.n;
++  let batch = wid.z % rt.n;
++  let c = projectTile(vec3u(wid.xy,batch),lid,tid,plane*rt.inC*(rt.outC/4u));
++  let x = wid.y * 32u;
++  let o = wid.x * 8u;
++  for (var i=0u; i<4u; i++) {
++    let xy = x + lid.x + i*8u;
++    if (xy < rt.hw) {
++      let idx = (batch*rt.outC + (o + lid.y)*4u)*rt.hw + xy;
++      for (var ch=0u; ch<4u; ch++) {
++        let offset = idx + ch*rt.hw;
++        let v = STO(c[i][ch]);
++        if (plane == 0u) { rtOut[offset] = v; }
++        else if (plane == 1u) { secondPlane[offset] = v; }
++        else { thirdPlane[offset] = v; }
++      }
++    }
+   }
+ }
+
+ // ===========================================================================

@@ -16,7 +16,7 @@
  static int gpuRowsPerEval(const ModelDesc& model, int n) {
 -  if(model.hasAnyTransformerBlocks()) return 1;
 +  if(model.hasAnyTransformerBlocks()) {
-+    // Split attention has a separate 16 MiB cap. Bound linear dispatches (64
++    // Flash attention has no square scratch. Bound linear dispatches (64
 +    // lanes) including nested FFNs, Winograd input tiles and Q/K/V projections.
 +    int64_t width = model.trunk.trunkNumChannels;
 +    model.iterConvLayers([&](const ConvLayerDesc& c) {

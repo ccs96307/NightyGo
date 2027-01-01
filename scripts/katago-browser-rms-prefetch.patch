@@ -1,0 +1,63 @@
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -760,6 +760,60 @@
+   let base = n * rms.c * rms.hw + xy;
+   if (f32(rmsMask[n * rms.hw + xy]) == 0.0) {
+     for (var c : u32 = 0u; c < rms.c; c = c + 1u) { rmsOut[base + c * rms.hw] = STO(0.0); }
++    return;
++  }
++  // Only one work item per board point. Issue independent channel
++  // loads in groups, but keep the original left-to-right FP32 sum.
++  if (rms.hasBeta == 0u && rms.act == 0u && rms.c % 16u == 0u) {
++    var sum = 0.0;
++    for (var c = 0u; c < rms.c; c += 16u) {
++      let i = base + c * rms.hw;
++      let v0 = f32(rmsIn[i + 0u*rms.hw]);
++      let v1 = f32(rmsIn[i + 1u*rms.hw]);
++      let v2 = f32(rmsIn[i + 2u*rms.hw]);
++      let v3 = f32(rmsIn[i + 3u*rms.hw]);
++      let v4 = f32(rmsIn[i + 4u*rms.hw]);
++      let v5 = f32(rmsIn[i + 5u*rms.hw]);
++      let v6 = f32(rmsIn[i + 6u*rms.hw]);
++      let v7 = f32(rmsIn[i + 7u*rms.hw]);
++      let v8 = f32(rmsIn[i + 8u*rms.hw]);
++      let v9 = f32(rmsIn[i + 9u*rms.hw]);
++      let v10 = f32(rmsIn[i + 10u*rms.hw]);
++      let v11 = f32(rmsIn[i + 11u*rms.hw]);
++      let v12 = f32(rmsIn[i + 12u*rms.hw]);
++      let v13 = f32(rmsIn[i + 13u*rms.hw]);
++      let v14 = f32(rmsIn[i + 14u*rms.hw]);
++      let v15 = f32(rmsIn[i + 15u*rms.hw]);
++      sum += v0 * v0;
++      sum += v1 * v1;
++      sum += v2 * v2;
++      sum += v3 * v3;
++      sum += v4 * v4;
++      sum += v5 * v5;
++      sum += v6 * v6;
++      sum += v7 * v7;
++      sum += v8 * v8;
++      sum += v9 * v9;
++      sum += v10 * v10;
++      sum += v11 * v11;
++      sum += v12 * v12;
++      sum += v13 * v13;
++      sum += v14 * v14;
++      sum += v15 * v15;
++
++    }
++    let scale = inverseSqrt(sum / f32(rms.c) + rms.eps);
++    for (var c = 0u; c < rms.c; c += 8u) {
++      let i = base + c * rms.hw;
++      rmsOut[i + 0u*rms.hw] = STO(f32(rmsIn[i + 0u*rms.hw]) * scale * f32(rmsGamma[c + 0u]));
++      rmsOut[i + 1u*rms.hw] = STO(f32(rmsIn[i + 1u*rms.hw]) * scale * f32(rmsGamma[c + 1u]));
++      rmsOut[i + 2u*rms.hw] = STO(f32(rmsIn[i + 2u*rms.hw]) * scale * f32(rmsGamma[c + 2u]));
++      rmsOut[i + 3u*rms.hw] = STO(f32(rmsIn[i + 3u*rms.hw]) * scale * f32(rmsGamma[c + 3u]));
++      rmsOut[i + 4u*rms.hw] = STO(f32(rmsIn[i + 4u*rms.hw]) * scale * f32(rmsGamma[c + 4u]));
++      rmsOut[i + 5u*rms.hw] = STO(f32(rmsIn[i + 5u*rms.hw]) * scale * f32(rmsGamma[c + 5u]));
++      rmsOut[i + 6u*rms.hw] = STO(f32(rmsIn[i + 6u*rms.hw]) * scale * f32(rmsGamma[c + 6u]));
++      rmsOut[i + 7u*rms.hw] = STO(f32(rmsIn[i + 7u*rms.hw]) * scale * f32(rmsGamma[c + 7u]));
++    }
+     return;
+   }
+   var sumSq : f32 = 0.0;

@@ -1,4 +1,5 @@
 import {candidateMark, drawCandidateMark, formatPointLoss, POINT_LOSS_BANDS, TOP_MOVE_RING} from './candidate-marks.js';
+import {AnalysisPreviews, previewKey} from './analysis-preview.js';
 import {moveRules, playMove} from './move-legality.js';
 import {variationFrames} from './pv-preview.js';
 import {createModelHandoff, createModelStorage} from './model-storage.js';
@@ -129,6 +130,10 @@ for (const [locale, [estimateTitle, estimatingTerritory]] of Object.entries({
   ja:['形勢判断', 'AI が地を推定中…'],
   ko:['형세 판단', 'AI가 집을 계산하는 중…'],
 })) Object.assign(I18N[locale], {estimateTitle, estimatingTerritory});
+for (const [locale, cachedVisits] of Object.entries({
+  'zh-Hant':'上次搜尋 · {visits} 次', 'zh-Hans':'上次搜索 · {visits} 次',
+  en:'Previous search · {visits} visits', ja:'前回の探索 · {visits} 回', ko:'이전 탐색 · {visits}회',
+})) I18N[locale].cachedVisits = cachedVisits;
 let language = initialLanguage();
 const savedPrefs = readStore('ng.preferences', null);
 let prefs = Object.assign({board:savedPrefs?'wood':'night',stones:savedPrefs?'classic':'moon',size:19,font:17,sound:'01',motion:'full',theme:'dark'}, savedPrefs || {});
@@ -138,6 +143,7 @@ let collectionTrees=[], root, current, board = [], captures = {[BLACK]:0,[WHITE]
 let ruleOwnershipMap=null,ruleEstimate=null,ruleEstimateBoard=null,ruleEstimateNode=null,ruleEstimateKomi=null,deadStoneMap=null,showRuleEstimate=false,showDeadSuggestions=false,showAiOwnership=false;
 let animationTimer = 0, gpuState = 'unknown', gpuReason = 'checking', gpuError = '', modelAvailable = false;
 const engineRequestCancels = new Map();
+const analysisPreviews = new AnalysisPreviews();
 let liveRequestId = null;
 let exclusiveAiAction = false;
 // Ownership display is opt-in. A live search may supply data, never intent.
@@ -280,12 +286,14 @@ function clearPositionAnalysis() {
   rootEvaluation = null;
   selectedCandidateLoc = null;
   $('#analysis-results').hidden = true;
+  $('#analysis-results').removeAttribute('data-preview');
   $('#candidate-list').replaceChildren();
   $('#analysis-board-callout').hidden = true;
   $('#ai-empty').hidden = false;
   updateOverlayToggles();
 }
 function terminateEngineWorker() {
+  analysisPreviews.clear();
   for (const cancel of [...engineRequestCancels.values()]) cancel();
   engineWorker?.terminate();
   engineWorker = null;
@@ -354,7 +362,14 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
   });
 }
 
-function updateCandidateSearch(data) {
+function updateCandidateSearch(data, preview = false) {
+  const results = $('#analysis-results');
+  if (results.hidden) {
+    $('#engine-message').textContent = tr(modelBackendGpu ? 'modelLoadedGpu' : 'modelLoadedCpu', {version:modelVersion});
+  }
+  $('#ai-empty').hidden = true;
+  results.hidden = false;
+  results.toggleAttribute('data-preview', preview);
   rootEvaluation = {winrate:data.rootWinrate, scoreLead:data.rootScoreLead, bestLoc:data.rootBestLoc, visits:data.rootVisits};
   candidateAnalysis = data.candidates;
   if (data.ownership?.length) acceptAiTerritory(data.ownership);
@@ -585,7 +600,8 @@ async function loadSelectedModel({automatic=false, id=$('#model-select').value, 
 }
 function candidateName(loc){return loc===boardSize()*boardSize()?tr('pass'):`${'ABCDEFGHJKLMNOPQRSTUVWXYZ'[loc%boardSize()]}${boardSize()-(loc/boardSize()|0)}`}
 function updateCandidateVisitSummary() {
-  $('#visits').textContent = rootEvaluation?.visits ? tr('mainSearchVisits', {visits:rootEvaluation.visits})
+  const label = $('#analysis-results').hasAttribute('data-preview') ? 'cachedVisits' : 'mainSearchVisits';
+  $('#visits').textContent = rootEvaluation?.visits ? tr(label, {visits:rootEvaluation.visits})
     : tr('neuralInference');
 }
 const lossKey = document.querySelector('.loss-bands');
@@ -700,23 +716,26 @@ async function analyzePositionPass(runId) {
   setAiProgress('analysisRunning');
   if (analyzedNode !== current || analyzedBoard !== board || analyzedKomi !== analysisTargetKomi || analysisOutputType !== 'position') {
     clearPositionAnalysis();
-    drawBoard();
   }
   analyzedNode = current;
   analyzedBoard = board;
   analyzedKomi = analysisTargetKomi;
   analysisOutputType = 'position';
   const config = storedAiConfig() || DEFAULT_AI_CONFIG;
-  await engineRequest('analyzeCandidates', {
+  const request = {
     moves:movesForPath(), toPlay, komi:analysisTargetKomi, visits:config.searchVisits,
     maxSearchTimeMs:config.maxSearchTimeMs, continuous:true,
-  }, data => {
+  };
+  const key = previewKey({...request, modelId:activeModelId, version:modelVersion, gpu:modelBackendGpu,
+    size:boardSize(), rules:root.props.RU?.[0] || '', handicap:Number(root.props.HA?.[0]) || 0});
+  const preview = analysisPreviews.get(key);
+  if (preview) updateCandidateSearch(preview, true);
+  await engineRequest('analyzeCandidates', request, data => {
     if (!analysisActive || runId !== analysisRunId) return;
-    if ($('#analysis-results').hidden) {
-      $('#engine-message').textContent = tr(modelBackendGpu ? 'modelLoadedGpu' : 'modelLoadedCpu', {version:modelVersion});
-    }
-    $('#ai-empty').hidden = true;
-    $('#analysis-results').hidden = false;
+    // The new root can initially have no searched moves. Do not replace an
+    // explicitly labelled preview with a flash of empty rows in between.
+    if (preview && !data.candidates.length) return;
+    analysisPreviews.put(key, data);
     updateCandidateSearch(data);
   });
 }

@@ -81,7 +81,8 @@ try {
   await page.click(stop);
   await page.evaluate(() => { window.blockOldAck = true; });
   const fresh = side => page.waitForFunction(side =>
-    document.querySelector('#winrate-label').textContent.startsWith(side)
+    !document.querySelector('#analysis-results').hasAttribute('data-preview')
+    && document.querySelector('#winrate-label').textContent.startsWith(side)
     && document.querySelector('.candidate-row[data-best][data-evaluated]'), side);
   await fresh('Black');
   const play = () => page.evaluate(() => {
@@ -101,10 +102,17 @@ try {
   assert.deepEqual(await play(), ['2', true, 0, true]);
   await fresh('Black');
   assert.ok(await page.evaluate(() => window.droppedAck));
-  await page.evaluate(() => {
+  const preview = await page.evaluate(async () => {
     for (const id of ['undo', 'redo', 'undo', 'redo', 'undo']) document.getElementById(id).click();
     window.blockOldAck = false;
+    // Observe the UI before the browser can deliver a new worker message.
+    await Promise.resolve();
+    await Promise.resolve();
+    return [document.querySelector('#analysis-results').hasAttribute('data-preview'),
+      document.querySelector('#winrate-label').textContent, document.querySelector('#visits').textContent];
   });
+  assert.deepEqual(preview.slice(0,2), [true, 'White win rate']);
+  assert.match(preview[2], /Previous search/);
   await fresh('White');
   assert.equal(await page.textContent('#move-count'), '1');
   assert.equal(await pressed(stop), 'true');

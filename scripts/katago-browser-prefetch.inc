@@ -70,7 +70,8 @@ struct NightyGoPrefetch : NightyGoBatchTuner {
   bool verified = false;
   bool rejected = false;
   uint64_t singles = 0, pairs = 0, quads = 0, octets = 0, hits = 0, discarded = 0;
-  uint64_t verificationSingles = 0;
+  uint64_t verificationSingles = 0, lookups = 0;
+  double inferenceMs = 0;
   int verifiedRows = 0;
   std::array<bool,9> checked{};
   static int width(int n) {
@@ -198,6 +199,7 @@ struct NightyGoPrefetch : NightyGoBatchTuner {
     std::vector<NNOutput*> outputs{out.get()};
     const auto start = Clock::now();
     NeuralNet::getOutput(gHandle, gInputs, 1, &input, outputs);
+    inferenceMs += since(start);
     // Skip cold model compilation when measuring the serial baseline.
     if(singles > 0) serial(since(start));
     ++singles;
@@ -243,6 +245,7 @@ struct NightyGoPrefetch : NightyGoBatchTuner {
     if(!enabled || !search || !active || search->getRootVisits() < 4 ||
        buf.hasRowMeta || !buf.includeOwnerMap)
       return single(buf);
+    ++lookups;
     auto cached = find(buf);
     if(cached != pending.end()) {
       // NNEvaluator normalizes this exact output in place. Never share it.
@@ -279,7 +282,9 @@ struct NightyGoPrefetch : NightyGoBatchTuner {
         batch[i] = outputFor(*inputs[i]);
         outputs.push_back(batch[i].get());
       }
+      const auto dispatchStart = Clock::now();
       NeuralNet::getOutput(gHandle, gInputs, count, inputs.data(), outputs);
+      inferenceMs += since(dispatchStart);
       if(count == 2) ++pairs;
       else if(count == 4) ++quads;
       else ++octets;
@@ -340,6 +345,7 @@ extern "C" KATAEVAL_EXPORT const char* kgeTreePrefetchStats() {
   static std::string json;
   const auto& p = treePrefetch;
   json = nlohmann::json{{"enabled",p.enabled},{"verified",p.verified},{"rejected",p.rejected},
+    {"inferenceMs",p.inferenceMs},{"lookups",p.lookups},
     {"adaptive",p.adaptive},{"upshifts",p.upshifts},{"downshifts",p.downshifts},
     {"singleMs",p.singleMs},{"batchMs",p.batchMs},{"baselineMs",p.cost[1]},
     {"rows",p.rows},{"maxRows",p.maxRows},{"verifiedRows",p.verifiedRows},

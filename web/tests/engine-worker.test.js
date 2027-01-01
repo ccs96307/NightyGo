@@ -159,3 +159,19 @@ test('large binary network inflates to exact bytes and rejects a corrupt gzip tr
   assert.equal((await unpack(file.buffer)).path,original.path);
   assert.equal((await unpack(new ArrayBuffer(0))).path,original.path);
 });
+
+test('live telemetry excludes retained visits and uses measured dispatch and lookup deltas', () => {
+  let ms = 0;
+  const stats = {singles:15,pairs:6,quads:1,octets:0,lookups:10,hits:5,inferenceMs:190,rows:4};
+  const context = vm.createContext({self:{}, importScripts() {}, engine:{
+    _kgeTreePrefetchStats:1, ccall:() => JSON.stringify(stats),
+  }});
+  vm.runInContext(source,context);
+  const sample = vm.runInContext('moduleInstance = engine; performanceWindow',context)(1000,() => ms);
+  assert.equal(sample(1000).vps,null);
+  Object.assign(stats, {hits:6,lookups:14,pairs:8,singles:16,inferenceMs:250});
+  ms=500;
+  assert.deepEqual({...sample(1020)}, {vps:40,hitRate:0.25,inferenceMs:20,rows:4});
+  ms=1500;
+  assert.deepEqual({...sample(1030)}, {vps:10,hitRate:null,inferenceMs:null,rows:4});
+});

@@ -12,6 +12,7 @@ import {DEFAULT_AI_CONFIG, parseAiConfig, validateAiConfig} from "./ai-config.js
 import {APP_VERSION} from './version.js';
 import {requestGpuAdapter} from './gpu-probe.js';
 import {estimateRulePosition} from "./go-rules.js";
+import {installAnalysisPerformance} from './analysis-performance.js';
 const BLACK = 1, WHITE = 2;
 const $ = (selector) => document.querySelector(selector);
 const I18N = {
@@ -284,7 +285,9 @@ function refreshVariationControls() {
   $('#variation-forward').disabled = step === frames.length - 1;
 }
 
+const analysisPerformance = installAnalysisPerformance($('#analysis-results'), I18N);
 function clearPositionAnalysis() {
+  analysisPerformance.clear();
   variationPreview = null;
   refreshVariationControls();
   analyzedNode = null;
@@ -804,6 +807,7 @@ async function analyzePositionPass(runId) {
   if (preview) updateCandidateSearch(preview, true);
   await engineRequest('analyzeCandidates', request, data => {
     if (!analysisActive || runId !== analysisRunId) return;
+    analysisPerformance.update(data.performance);
     // The new root can initially have no searched moves. Do not replace an
     // explicitly labelled preview with a flash of empty rows in between.
     if (preview && !data.candidates.length) return;
@@ -1025,7 +1029,11 @@ for(const [locale,values] of Object.entries({
   ko:{stopAnalysis:'분석 중지',candidateSearchProgress:'{round}라운드 · 후보 {current}/{total} 탐색 중: {move}…',candidateSearchSummary:'후보 {candidates}개 탐색 · {rounds}라운드 · 총 {visits}회'}
 }))Object.assign(I18N[locale],values);
 function setAiProgress(key,values={}){aiProgressState={key,values};$('#ai-progress-message').textContent=tr(key,values);$('#ai-progress').hidden=false}
-function hideAiProgress(){aiProgressState=null;$('#ai-progress').hidden=true}
+function hideAiProgress() {
+  aiProgressState = null;
+  $('#ai-progress').hidden = true;
+  analysisPerformance.clear();
+}
 for (const [locale, labels] of Object.entries({
   en:['Cancel review','Reviewing selected line · {moves}/{total}','Reviewed {moves} moves on this line','Review stopped · {moves}/{total}','White win rate','Move {move} · White {rate}%','No swing over 12 percentage points.'],
   'zh-Hant':['取消覆盤','正在覆盤這條變化 · {moves}/{total}','這條變化已覆盤 {moves} 手','覆盤已停止 · {moves}/{total}','白方勝率','第 {move} 手 · 白方 {rate}%','沒有超過 12 個百分點的勝率變化。'],

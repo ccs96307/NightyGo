@@ -243,6 +243,33 @@ function treeSnapshot(toPlay) {
     ownership:toPlay === 1 ? ownership.map(value => -value) : ownership};
 }
 
+// Sample only live work. The root can already contain thousands of
+// visits on entry, and verifier evaluations are not new MCTS visits.
+function performanceWindow(initialVisits, clock = () => performance.now()) {
+  const sample = visits => {
+    const stats = moduleInstance?._kgeTreePrefetchStats
+      ? JSON.parse(moduleInstance.ccall('kgeTreePrefetchStats','string',[],[])) : {};
+    return {at:clock(), visits, ...stats,
+      calls:stats.singles + stats.pairs + stats.quads + stats.octets};
+  };
+  const samples = [sample(initialVisits)];
+  return visits => {
+    const now = sample(visits);
+    samples.push(now);
+    while (samples.length > 2 && (samples[1].at <= now.at - 1000 || samples.length > 32)) samples.shift();
+    const prior = samples[0];
+    const ms = now.at - prior.at;
+    const calls = now.calls - prior.calls;
+    const lookups = now.lookups - prior.lookups;
+    return {
+      vps:ms > 0 ? 1000 * (visits - prior.visits) / ms : null,
+      inferenceMs:calls > 0 ? (now.inferenceMs - prior.inferenceMs) / calls : null,
+      hitRate:lookups > 0 ? (now.hits - prior.hits) / lookups : null,
+      rows:now.rows ?? null,
+    };
+  };
+}
+
 async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits = 128,
   maxSearchTimeMs = 15000, continuous = false, includeRootUpdates = false}, onUpdate, shouldStop) {
   if (!Number.isSafeInteger(visits) || visits < 1 || !(maxSearchTimeMs > 0)) throw Error('Invalid search budget');
@@ -250,6 +277,7 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
   if (shouldStop()) return {...latest, rounds, stopped:true};
   const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
   let count = await advanceTree(0), batch = 1, lastPublished = -Infinity;
+  const measure = continuous ? performanceWindow(count) : null;
   // The budget is for the entire root. A resumed round adds visits to the
   // retained tree, whose children all come from the same instant in time.
   do {
@@ -268,6 +296,7 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
       const refreshMs = count <= 16 ? 100 : 250;
       if (!shouldStop() && (finished || waitingForChild || now - lastPublished >= refreshMs)) {
         latest = treeSnapshot(toPlay);
+        if (measure) latest.performance = measure(count);
         if (continuous && includeRootUpdates) {
           // Tabs opened before the service worker update expect per-move messages.
           // Every one is drawn from this same snapshot.

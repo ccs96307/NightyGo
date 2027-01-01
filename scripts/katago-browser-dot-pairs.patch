@@ -1,0 +1,71 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1432,9 +1432,9 @@
+     const size_t scores = (size_t)batchSize*nH*hw*hw;
+     if(qHD == 32 && vHD == 32 && !ctx->useFP16 && hw >= 128 && batchSize <= 8 && (size_t)nH*hw*hw <= 2u*1024*1024) {
+       auto scratch = wgMakeStorage(ctx, nullptr, scores, false);
+       auto params = wgMakeUniform(ctx,p);
+-      rec.dispatch("dot32", {params, q, k, scratch}, (hw+63)/64, (hw+3)/4, batchSize*nH);
++      rec.dispatch("dot32", {params, q, k, scratch}, (hw+127)/128, (hw+3)/4, batchSize*nH);
+       rec.dispatch("online32", {params, scratch, v, maskBuf, out}, (hw+63)/64, 4, batchSize*nH);
+       return out;
+     }
+     rec.dispatch(qHD == 32 && vHD == 32 ? "flashAttention32" : "flashAttention", {wgMakeUniform(ctx,p), q, k, v, maskBuf, out}, (uint32_t)(((size_t)batchSize*nH*hw+63)/64));
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -1177,34 +1177,43 @@
+
+ // Keep the key order and the scalar FP32 dot-product order of flashAttention32.
+ @group(0) @binding(3) var<storage, read_write> dots : array<f32>;
+ @compute @workgroup_size(64)
+-fn dot32(@builtin(global_invocation_id) gid : vec3<u32>) {
++fn dot32(@builtin(global_invocation_id) id : vec3u) {
++  let gid = vec3u(id.x + id.x/64u*64u,id.yz);
+   if (gid.x >= fa.hw) { return; }
+   let n = gid.z / fa.numHeads;
+   let kv = n * fa.numKVHeads + (gid.z % fa.numHeads) / fa.kvGroupSize;
+   let q = gid.z * 32u * fa.hw + gid.x;
+-  // Four independent keys share a single query load. Clamp only
+-  // unused tail lanes; do not read beyond the end of the final head.
++  // Share keys across two independent queries. Clamp the spare tail.
++  let x = min(gid.x + 64u,fa.hw-1u);
++  let r = gid.z * 32u * fa.hw + x;
+   let start = gid.y * 4u;
+   let keys = min(vec4u(start) + vec4u(0u,1u,2u,3u),vec4u(fa.hw-1u));
+   var s = vec4f(0);
++  var a = vec4f(0);
+   for (var t=0u; t<32u; t+=4u) {
+     let k0 = (kv*32u + t + 0u)*fa.hw;
+-    s += f32(faQ[q + (t+0u)*fa.hw]) * vec4f(f32(faK[k0+keys.x]),f32(faK[k0+keys.y]),
+-                                            f32(faK[k0+keys.z]),f32(faK[k0+keys.w]));
++    let w0 = vec4f(f32(faK[k0+keys.x]),f32(faK[k0+keys.y]),f32(faK[k0+keys.z]),f32(faK[k0+keys.w]));
++    s += f32(faQ[q + (t+0u)*fa.hw]) * w0;
++    a += f32(faQ[r + (t+0u)*fa.hw]) * w0;
+     let k1 = (kv*32u + t + 1u)*fa.hw;
+-    s += f32(faQ[q + (t+1u)*fa.hw]) * vec4f(f32(faK[k1+keys.x]),f32(faK[k1+keys.y]),
+-                                            f32(faK[k1+keys.z]),f32(faK[k1+keys.w]));
++    let w1 = vec4f(f32(faK[k1+keys.x]),f32(faK[k1+keys.y]),f32(faK[k1+keys.z]),f32(faK[k1+keys.w]));
++    s += f32(faQ[q + (t+1u)*fa.hw]) * w1;
++    a += f32(faQ[r + (t+1u)*fa.hw]) * w1;
+     let k2 = (kv*32u + t + 2u)*fa.hw;
+-    s += f32(faQ[q + (t+2u)*fa.hw]) * vec4f(f32(faK[k2+keys.x]),f32(faK[k2+keys.y]),
+-                                            f32(faK[k2+keys.z]),f32(faK[k2+keys.w]));
++    let w2 = vec4f(f32(faK[k2+keys.x]),f32(faK[k2+keys.y]),f32(faK[k2+keys.z]),f32(faK[k2+keys.w]));
++    s += f32(faQ[q + (t+2u)*fa.hw]) * w2;
++    a += f32(faQ[r + (t+2u)*fa.hw]) * w2;
+     let k3 = (kv*32u + t + 3u)*fa.hw;
+-    s += f32(faQ[q + (t+3u)*fa.hw]) * vec4f(f32(faK[k3+keys.x]),f32(faK[k3+keys.y]),
+-                                            f32(faK[k3+keys.z]),f32(faK[k3+keys.w]));
++    let w3 = vec4f(f32(faK[k3+keys.x]),f32(faK[k3+keys.y]),f32(faK[k3+keys.z]),f32(faK[k3+keys.w]));
++    s += f32(faQ[q + (t+3u)*fa.hw]) * w3;
++    a += f32(faQ[r + (t+3u)*fa.hw]) * w3;
+   }
+   for (var j=0u; j<4u && start+j<fa.hw; j++) {
+-    dots[(gid.z * fa.hw + start+j)*fa.hw + gid.x] = s[j] * fa.scale;
++    let base = (gid.z * fa.hw + start+j)*fa.hw;
++    dots[base+gid.x] = s[j] * fa.scale;
++    if (gid.x+64u < fa.hw) { dots[base+x] = a[j] * fa.scale; }
+   }
+ }
+
+ @group(0) @binding(1) var<storage, read> onlineIn : array<f32>;

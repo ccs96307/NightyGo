@@ -1,0 +1,20 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -966,9 +966,16 @@
+     // (multiplier=1) never restores → silent garbage. Correct fix needs the multiplier
+     // plumbed into nneval's cached copy without scaling the Eigen-shared desc, and byte-exact
+     // validation on a shader-f16 GPU (runnnlayertests --fp16). See WEBGPU_STATUS.md.
+     assertSupportedArchitectureOrThrow(*modelDesc);
+-    pool.ctx = context;  // weights/intermediates are uploaded lazily on first getOutput
++    pool.ctx = context;
++    // Compile the common FP32 hot path at load, without a dummy search
++    // (no visits, caches, or random numbers consumed). Unusual shapes and
++    // all non-transformer models keep their original lazy fallback paths.
++    if(!context->useFP16 && modelDesc->hasAnyTransformerBlocks() && nnXLen*nnYLen >= 128) {
++      for(auto kernel : {"rmsNorm","projectGroup","projectAdd","ropeApply","swigluGate","dot32","online32"})
++        context->getPipeline(kernel);
++    }
+   }
+ };
+
+ ComputeHandle* NeuralNet::createComputeHandle(

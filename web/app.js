@@ -1163,12 +1163,24 @@ function updateOverlayToggles(){
 }
 
 function safeName(s){return s.toLowerCase().replace(/[^a-z0-9-_]+/g,'-').replace(/^-|-$/g)||'game'}
+// Always merge with the latest snapshot. A tab opened earlier must not
+// resurrect a deleted entry or discard another tab's newer SGFs.
+function latestLibrary() {
+  try {
+    const entries = JSON.parse(localStorage.getItem('ng.library') ?? '[]');
+    if (Array.isArray(entries)) return entries;
+  } catch { /* Preserve unreadable data instead of silently overwriting it. */ }
+  toast(tr('recordsUnavailable'));
+  return null;
+}
 function saveLibrary() {
+  const latest = latestLibrary();
+  if (!latest) return false;
   const sgf = serializeCollection();
   const meta = root.props;
-  const old = library.find(game => game.sgf === sgf);
+  const old = latest.find(game => game.sgf === sgf);
   const entry = {
-    id: old?.id || Date.now(),
+    id: old?.id ?? crypto.randomUUID?.() ?? Date.now(),
     title: `${meta.PB?.[0] || 'Black'} – ${meta.PW?.[0] || 'White'}`,
     event: meta.EV?.[0] || '',
     result: meta.RE?.[0] || '',
@@ -1176,7 +1188,7 @@ function saveLibrary() {
     sgf,
     updated: new Date().toISOString(),
   };
-  const updated = [entry, ...library.filter(game => game.sgf !== sgf)].slice(0, 100);
+  const updated = [entry, ...latest.filter(game => game.sgf !== sgf)];
   if (!writeStore('ng.library', updated)) return false;
   library = updated;
   dirty = false;
@@ -1227,20 +1239,107 @@ function countNodes(node){return 1+(node.children||[]).reduce((a,c)=>a+countNode
 function refreshHeader(){const p=root.props;$('#game-name').textContent=p.GN?.[0]||`${p.PB?.[0]||tr('blackPlayer')}${tr('versus')}${p.PW?.[0]||tr('whitePlayer')}`;$('#game-meta').textContent=`${boardSize()} × ${boardSize()} · ${dirty ? tr('unsaved') : (p.DT?.[0] || tr('localSgf'))}`}
 function refreshControls(){$('#turn-label').textContent=tr(toPlay===BLACK?'blackTurn':'whiteTurn');$('#turn-pill .stone-chip').className=`stone-chip ${toPlay===BLACK?'black':'white'}`;$('#black-captures').textContent=captures[BLACK];$('#white-captures').textContent=captures[WHITE];const {played,total}=variationMoveCounts(path);$('#move-count').textContent=played;$('#move-position').textContent=`${played} / ${total}`;$('#game-meta').setAttribute('title',dirty?tr('unsavedChanges'):'')}
 function refreshInfo(){const p=root.props;$('#info-black').textContent=p.PB?.[0]||'—';$('#info-white').textContent=p.PW?.[0]||'—';$('#info-event').textContent=p.EV?.[0]||'—';$('#info-result').textContent=p.RE?.[0]||'—';$('#info-komi').textContent=p.KM?.[0]||'—';$('#info-rules').textContent=p.RU?.[0]||'—'}
-function refreshLibrary(){const q=$('#library-search').value.toLocaleLowerCase();const found=library.filter(g=>(g.title+' '+g.event+' '+g.result+' '+(g.tags||[]).join(' ')).toLocaleLowerCase().includes(q));$('#library-list').innerHTML=found.length?found.map(g=>`<article class="library-card" data-lib="${g.id}"><b>${escapeHtml(g.title)}</b><span>${escapeHtml(g.event||tr('localSgf'))} · ${escapeHtml(g.result||'—')}</span><input class="library-tags" data-tags="${g.id}" value="${escapeHtml((g.tags||[]).join(', '))}" placeholder="${tr('tagsPlaceholder')}" aria-label="${tr('tagsAriaLabel')}" /></article>`).join(''):`<div class="library-empty">${tr('noGames')}</div>`;document.querySelectorAll('[data-lib]').forEach(el=>el.onclick=e=>{if(e.target.matches('.library-tags'))return;const g=library.find(v=>v.id===Number(el.dataset.lib));if(g)try{const games=parseSgf(g.sgf);loadSgfTree(games[0],games)}catch{toast(tr('badSgf'))}});document.querySelectorAll('.library-tags').forEach(input => input.onchange = () => {
-    const id = Number(input.dataset.tags);
-    const entry = library.find(game => game.id === id);
-    if (!entry) return;
-    const tags = input.value.split(',').map(tag => tag.trim()).filter(Boolean);
-    const updated = library.map(game => game === entry ? {...game, tags} : game);
-    if (writeStore('ng.library', updated)) {
-      library = updated;
-      toast(tr('tagsSaved'));
-    } else {
-      input.value = (entry.tags || []).join(', ');
-    }
-  });
+for (const [locale, labels] of Object.entries({
+  en:['Local records','Delete','Remove only this local copy? The board and exported files will not change.','Local copy deleted','No matching records','Cannot read local records'],
+  'zh-Hant':['本機棋譜','刪除','只刪除此本機副本？不影響目前棋局及已匯出的檔案。','已刪除本機副本','沒有符合的棋譜','無法讀取本機棋譜'],
+  'zh-Hans':['本地棋谱','删除','仅删除此本地副本？不影响当前棋局和已导出的文件。','已删除本地副本','没有匹配的棋谱','无法读取本地棋谱'],
+  ja:['端末内の棋譜','削除','この端末のコピーだけを削除しますか？現在の対局や書き出したファイルには影響しません。','端末のコピーを削除しました','一致する棋譜はありません','棋譜を読み込めません'],
+  ko:['기기에 저장한 기보','삭제','이 기기의 사본만 삭제할까요? 현재 대국과 내보낸 파일은 그대로 유지됩니다.','기기에서 사본을 삭제했습니다','일치하는 기보가 없습니다','기기의 기보를 읽을 수 없습니다'],
+})) {
+  const [localRecords, removeRecord, confirmRecord, recordRemoved, noRecordsMatch, recordsUnavailable] = labels;
+  Object.assign(I18N[locale], {localRecords, removeRecord, confirmRecord, recordRemoved, noRecordsMatch, recordsUnavailable});
 }
+
+function editLocalRecord(game, tags = null) {
+  const latest = latestLibrary();
+  if (!latest) return false;
+  const index = latest.findIndex(entry => entry.id === game.id && entry.sgf === game.sgf);
+  if (index < 0) {
+    library = latest;
+    refreshLibrary();
+    return false;
+  }
+  if (tags === null) latest.splice(index, 1);
+  else latest[index].tags = tags;
+  if (!writeStore('ng.library', latest)) return false;
+  library = latest;
+  toast(tr(tags === null ? 'recordRemoved' : 'tagsSaved'));
+  return true;
+}
+
+function localRecordCard(game) {
+  const card = $('#library-entry').content.firstElementChild.cloneNode(true);
+  const open = card.querySelector('.library-open');
+  const input = card.querySelector('.library-tags');
+  const remove = card.querySelector('.library-delete');
+  const prompt = card.querySelector('.library-confirm');
+  const cancel = prompt.querySelector('.cancel');
+  const confirm = prompt.querySelector('.confirm');
+  open.querySelector('b').textContent = game.title;
+  open.querySelector('span').textContent = [game.event || tr('localSgf'), game.result || '—'].join(' · ');
+  const date = new Date(game.updated);
+  if (Number.isFinite(date.getTime())) open.querySelector('time').textContent = date.toLocaleString(language);
+  open.onclick = () => {
+    try {
+      const games = parseSgf(game.sgf);
+      loadSgfTree(games[0], games);
+    } catch { toast(tr('badSgf')); }
+  };
+  input.placeholder = tr('tagsPlaceholder');
+  input.setAttribute('aria-label', tr('tagsAriaLabel'));
+  input.value = (game.tags || []).join(', ');
+  input.onchange = () => {
+    const tags = input.value.split(',').map(tag => tag.trim()).filter(Boolean);
+    if (editLocalRecord(game, tags)) game.tags = tags;
+    else input.value = (game.tags || []).join(', ');
+  };
+  remove.querySelector('span').textContent = confirm.textContent = tr('removeRecord');
+  remove.setAttribute('aria-label', tr('removeRecord') + ' · ' + game.title);
+  prompt.querySelector('p').textContent = tr('confirmRecord');
+  cancel.textContent = tr('cancel');
+  remove.onclick = () => {
+    remove.hidden = true;
+    prompt.hidden = false;
+    cancel.focus();
+  };
+  cancel.onclick = () => {
+    prompt.hidden = true;
+    remove.hidden = false;
+    remove.focus();
+  };
+  prompt.onkeydown = event => { if (event.key === 'Escape') cancel.click(); };
+  confirm.onclick = () => {
+    if (!editLocalRecord(game)) return;
+    refreshLibrary();
+    (library.length ? $('#library-search') : $('#save-sgf')).focus({preventScroll:true});
+  };
+  return card;
+}
+
+function refreshLibrary() {
+  const panel = $('#local-records'), list = $('#library-list');
+  panel.hidden = !library.length;
+  $('#library-count').textContent = library.length;
+  if (panel.hidden) {
+    panel.open = false;
+    $('#library-search').value = '';
+  }
+  if (!panel.open) {
+    list.replaceChildren();
+    return;
+  }
+  const query = $('#library-search').value.trim().toLocaleLowerCase();
+  const found = library.filter(game =>
+    [game.title, game.event, game.result, ...(game.tags || [])].join(' ').toLocaleLowerCase().includes(query));
+  list.replaceChildren(...found.map(localRecordCard));
+  if (!found.length) list.textContent = tr('noRecordsMatch');
+}
+$('#local-records').ontoggle = refreshLibrary;
+window.addEventListener('storage', event => {
+  if (event.key !== 'ng.library' && event.key !== null) return;
+  library = latestLibrary() ?? library;
+  refreshLibrary();
+});
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 for (const [locale, labels] of Object.entries({
   en:['Promote to main line','Delete from here','Undo tree edit','Delete this branch and its {count} nodes?'],

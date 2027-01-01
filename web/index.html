@@ -73,7 +73,26 @@
         </aside>
       </section>
 
-      <section class="library-panel surface"><div class="panel-heading"><div><div class="eyebrow" data-i18n="libraryLabel">YOUR COLLECTION</div><h2 data-i18n="library">棋譜庫</h2></div><div class="library-actions"><input id="library-search" type="search" placeholder="搜尋棋手、賽事、結果…" /></div></div><div class="library-list" id="library-list"></div></section>
+      <details class="library-panel surface" id="local-records" hidden>
+        <summary><span data-i18n="localRecords">本機棋譜</span> <span class="count-badge" id="library-count"></span></summary>
+        <div class="library-actions"><input id="library-search" type="search" data-i18n-aria-label="librarySearch" placeholder="搜尋棋手、賽事、結果…" /></div>
+        <div class="library-list" id="library-list"></div>
+        <template id="library-entry">
+          <article class="library-card">
+            <button class="library-open" type="button"><b></b><span></span><time></time></button>
+            <input class="library-tags" />
+            <button class="small-button library-delete" type="button">
+              <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>
+              <span></span>
+            </button>
+            <div class="library-confirm" hidden>
+              <p></p>
+              <button class="small-button cancel" type="button"></button>
+              <button class="small-button confirm" type="button"></button>
+            </div>
+          </article>
+        </template>
+      </details>
       <footer><span>NightyGo · <span data-i18n="browserEdition">browser edition</span></span><span data-i18n="localData">棋局與偏好只儲存在此瀏覽器</span><button class="text-button" id="install-app" hidden data-i18n="installApp">安裝網頁應用程式</button></footer>
     </main>
 

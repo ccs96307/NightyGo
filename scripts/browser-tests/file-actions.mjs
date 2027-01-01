@@ -49,6 +49,46 @@ try {
   const download = page.waitForEvent('download');
   await page.click('#save-sgf');
   assert.match((await download).suggestedFilename(), /\.sgf$/);
+  const records = () => page.evaluate(() => JSON.parse(localStorage.getItem('ng.library')));
+  const backup = () => page.evaluate(() => localStorage.getItem('ng.autosave'));
+  const original = await records();
+  assert.equal(original.length,1);
+  // Legacy records may share a title or timestamp. Only the selected SGF should disappear.
+  await page.evaluate(() => {
+    const [record] = JSON.parse(localStorage.getItem('ng.library'));
+    localStorage.setItem('ng.library',JSON.stringify([record,{...record,id:123,event:'Keep',
+      sgf:'(;SZ[9]GN[Other];B[bb])',tags:['separate']}]));
+  });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#game-name').textContent === 'Navigation');
+  const autosave = await backup();
+  await page.click('#local-records summary');
+  await page.locator('.library-tags').first().fill('opening, game');
+  await page.locator('.library-tags').first().blur();
+  assert.deepEqual((await records())[0].tags,['opening','game']);
+  await page.fill('#library-search','opening');
+  assert.equal(await page.locator('.library-card').count(),1);
+  for (const language of ['zh-Hant','zh-Hans','ja','ko','en']) {
+    await page.selectOption('#language',language);
+    await page.click('.library-delete');
+    const msg = await page.locator('.library-confirm p').innerText();
+    assert.ok(msg.length > 10 && !msg.includes('confirmRecord'));
+    await page.click('.library-confirm .cancel');
+    assert.equal((await records()).length,2);
+  }
+  await page.click('.library-delete');
+  await page.click('.library-confirm .confirm');
+  assert.deepEqual((await records()).map(g => g.id),[123]);
+  assert.equal(await backup(),autosave);
+  assert.equal(await page.locator('#game-name').textContent(),'Navigation');
+  await page.reload();
+  await page.click('#local-records summary');
+  await page.click('.library-open');
+  assert.equal(await page.locator('#game-name').textContent(),'Other');
+  await page.click('.library-delete');
+  await page.click('.library-confirm .confirm');
+  assert.deepEqual(await records(),[]);
+  assert.equal(await page.locator('#local-records').isVisible(),false);
   assert.deepEqual(errors, []);
   console.log('PASS: SVG navigation and file actions');
 } finally {

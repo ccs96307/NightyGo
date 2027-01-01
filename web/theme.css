@@ -830,3 +830,31 @@ body :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible,
 body .toolbar :is(.tool-button,.round-button):focus-visible {
   outline: 2px solid var(--action-text); outline-offset: 2px;
 }
+
+/* Local copies are a disclosure, not a network game feed. */
+.library-panel[hidden], .library-card [hidden] { display: none; }
+.library-panel summary { cursor: pointer; font-weight: 700; padding: .35rem 0; }
+.library-panel .count-badge { margin-inline-start: .4rem; }
+.library-panel .library-actions { display: block; margin-top: 12px; }
+.library-actions #library-search { width: min(440px,100%); font-size: .95rem; }
+.library-panel .library-list { grid-template-columns: repeat(auto-fill,minmax(min(260px,100%),1fr)); }
+.library-panel .library-card { min-width: 0; gap: 10px; cursor: auto; transform: none; }
+.library-open {
+  display: grid;
+  gap: 5px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: 3px 0;
+  color: var(--text);
+  background: transparent;
+  border: none;
+}
+.library-open b { font-size: 1rem; }
+.library-open:hover b { text-decoration: underline; }
+.library-card .library-open span, .library-open time { color: var(--muted); font-size: .83rem; }
+.library-card .library-tags { margin-top: auto; padding: 9px; font-size: .9rem; color: var(--text); }
+.library-card .small-button { min-height: 44px; font-size: .9rem; }
+.library-card .library-delete { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.library-card .library-delete span { font: inherit; color: inherit; }
+.library-card .library-confirm p { margin: 0 0 10px; font-size: .88rem; line-height: 1.5; }
+.library-card .library-confirm .confirm { background: #a52e35; color: #fff; }

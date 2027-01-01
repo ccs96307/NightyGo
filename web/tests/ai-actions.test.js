@@ -16,7 +16,7 @@ function fixture(autoReply = false) {
   let stop, reply, dispatched;
   const started = new Promise(resolve => { dispatched = resolve; });
   const ctx = vm.createContext({
-    root, current:root, board:[], path:[root], toPlay:1,
+    root, current:root, board:[], path:[root], toPlay:1, preferredChild:node => node.children[0],
     analysisTask:new Promise(resolve => { stop = resolve; }),
     analysisActive:true, engineWorker:{}, engineReady:true, exclusiveAiAction:false,
     activeModelId:'A', modelVersion:8, modelBackendGpu:false, reviewWidth:4, reviewSession:null,

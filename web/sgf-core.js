@@ -158,10 +158,10 @@ function hasMove(node) {
   return Boolean(node.props.B || node.props.W);
 }
 
-export function variationMoveCounts(path) {
+export function variationMoveCounts(path, continuation = node => node.children[0]) {
   const played = path.filter(hasMove).length;
   let total = played;
-  for (let next = path.at(-1)?.children[0]; next; next = next.children[0]) {
+  for (let next = path.length && continuation(path.at(-1)); next; next = continuation(next)) {
     if (hasMove(next)) total++;
   }
   return {played, total};

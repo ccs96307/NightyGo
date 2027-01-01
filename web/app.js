@@ -909,7 +909,7 @@ function currentReviewScope(profile = storedAiConfig()) {
 
 function reviewGame() {
   const line = path.slice();
-  while (line.at(-1).children.length) line.push(line.at(-1).children[0]);
+  while (line.at(-1).children.length) line.push(preferredChild(line.at(-1)));
   const komi = gameKomi(), profile = storedAiConfig(), scope = currentReviewScope(profile);
   return withExclusiveAiAction(async ({sameEngine}) => {
     // The selected continuation can be removed while its parent stays selected.
@@ -1155,7 +1155,17 @@ function setupNew(size = Number(prefs.size), persist = true) {
   return !persist || saveRecovery();
 }
 function boardSize(){return sgfBoardSize(root)}
+// Selection is separate from SGF order: following a variation does not
+// promote it or alter the exported main line. Ignore any removed children.
+const lastContinuation = new WeakMap();
+function preferredChild(parent) {
+  const selected = lastContinuation.get(parent);
+  return selected && parent.children.includes(selected) ? selected : parent.children[0];
+}
+
 function installPosition(nodes, position) {
+  for (let i = 1; i < nodes.length; i++) lastContinuation.set(nodes[i-1], nodes[i]);
+  pendingLinePoint = null;
   path = nodes;
   current = nodes.at(-1);
   ({board, captures, toPlay, last, positionHistory, koHistory} = position);
@@ -1183,7 +1193,16 @@ function appendMove(x, y, pass = false) {
     return;
   }
   const color = toPlay;
-  const node = {props: {[color === BLACK ? 'B' : 'W']: [pass ? '' : String.fromCharCode(97+x, 97+y)]}, children: []};
+  const key = color === BLACK ? 'B' : 'W';
+  const vertex = pass ? '' : String.fromCharCode(97+x, 97+y);
+  // Preserve annotation-bearing and duplicate variations in imported SGFs.
+  // A setup or player override is not equivalent to playing an ordinary move.
+  const matches = ({props}) => !props.AB && !props.AW && !props.AE && !props.PL
+    && !props[color === BLACK ? 'W' : 'B'] && props[key]?.length === 1
+    && (pass ? isSgfPass(props[key][0], size) : props[key][0] === vertex);
+  const selected = preferredChild(current);
+  const existing = selected && matches(selected) ? selected : current.children.find(matches);
+  const node = existing ?? {props:{[key]:[vertex]}, children:[]};
   const nodes = [...path, node];
   if (!pass) {
     try { playMove(board, color, x, y, moveRules(root.props.RU?.[0]), koHistory); }
@@ -1191,18 +1210,26 @@ function appendMove(x, y, pass = false) {
   }
   const position = replayPath(nodes);
   const captured = position.captures[BLACK] + position.captures[WHITE] - captures[BLACK] - captures[WHITE];
-  current.children.push(node);
+  if (!existing) {
+    current.children.push(node);
+    dirty = true;
+  }
   installPosition(nodes, position);
-  dirty = true;
+  if (reviewSession?.line[0] === root) renderReviewCursor();
   if (!pass && prefs.sound !== 'off') {
     if (!captured || !isCatSound()) playSound(prefs.sound);
     if (captured) playCapture(captured);
   }
   refresh();
+  if (!dirty) saveRecovery();
 }
 function navigateTo(target){const found=[];function search(node){found.push(node);if(node===target)return true;for(const c of node.children||[])if(search(c))return true;found.pop();return false}if(search(root))selectPath(found)}
 function previous(){if(path.length>1)selectPath(path.slice(0,-1))}
-function next(index=0){if(current.children?.length)selectPath([...path,current.children[index]||current.children[0]]);else toast(tr('noBranch'))}
+function next() {
+  const child = preferredChild(current);
+  if (child) selectPath([...path, child]);
+  else toast(tr('noBranch'));
+}
 function updateComment(value){if(value.trim())current.props.C=[value];else delete current.props.C;dirty=true;refreshTree();return saveRecovery()}
 
 function serialize(node){return serializeSgf(node)}
@@ -1473,7 +1500,7 @@ function bindPanelReordering(){
 }
 function countNodes(node){return 1+(node.children||[]).reduce((a,c)=>a+countNodes(c),0)}
 function refreshHeader(){const p=root.props;$('#game-name').textContent=p.GN?.[0]||`${p.PB?.[0]||tr('blackPlayer')}${tr('versus')}${p.PW?.[0]||tr('whitePlayer')}`;$('#game-meta').textContent=`${boardSize()} × ${boardSize()} · ${dirty ? tr('unsaved') : (p.DT?.[0] || tr('localSgf'))}`}
-function refreshControls(){$('#turn-label').textContent=tr(toPlay===BLACK?'blackTurn':'whiteTurn');$('#turn-pill .stone-chip').className=`stone-chip ${toPlay===BLACK?'black':'white'}`;$('#black-captures').textContent=captures[BLACK];$('#white-captures').textContent=captures[WHITE];const {played,total}=variationMoveCounts(path);$('#move-count').textContent=played;$('#move-position').textContent=`${played} / ${total}`;$('#game-meta').setAttribute('title',dirty?tr('unsavedChanges'):'')}
+function refreshControls(){$('#turn-label').textContent=tr(toPlay===BLACK?'blackTurn':'whiteTurn');$('#turn-pill .stone-chip').className=`stone-chip ${toPlay===BLACK?'black':'white'}`;$('#black-captures').textContent=captures[BLACK];$('#white-captures').textContent=captures[WHITE];const {played,total}=variationMoveCounts(path, preferredChild);$('#move-count').textContent=played;$('#move-position').textContent=`${played} / ${total}`;$('#game-meta').setAttribute('title',dirty?tr('unsavedChanges'):'')}
 function refreshInfo(){const p=root.props;$('#info-black').textContent=p.PB?.[0]||'—';$('#info-white').textContent=p.PW?.[0]||'—';$('#info-event').textContent=p.EV?.[0]||'—';$('#info-result').textContent=p.RE?.[0]||'—';$('#info-komi').textContent=p.KM?.[0]||'—';$('#info-rules').textContent=p.RU?.[0]||'—'}
 for (const [locale, labels] of Object.entries({
   en:['Local records','Delete','Remove only this local copy? The board and exported files will not change.','Local copy deleted','No matching records','Cannot read local records'],
@@ -2326,7 +2353,7 @@ function bind(){
  $('#undo-tree-edit').onclick = () => changeVariation('undo');
  $('#language').onchange=e=>{language=e.target.value;localStorage.removeItem(LANGUAGE_COOKIE);saveLanguageCookie(language);applyLanguage();refresh();refreshModels().catch(error=>console.warn('Could not refresh localized model list',error))};$('#settings-open').onclick=openSettings;
  $('#new-game').onclick=()=>setupNew(Number(prefs.size));$('#import-button').onclick=()=>$('#file-input').click();$('#file-input').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const games=parseSgfBytes(await f.arrayBuffer());if(games.length>1)showGameChooser(games);else loadSgfTree(games[0],games)}catch(err){console.error(err);toast(tr('badSgf'))}e.target.value=''};
- $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=()=>next(0);$('#previous').onclick=previous;$('#next').onclick=()=>next(0);$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=n.children[0];navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;
+ $('#save-sgf').onclick=downloadSgf;$('#send-mail').onclick=openMailDialog;$('#mail-address').oninput=e=>{if(e.target.checkValidity()&&e.target.value.trim())localStorage.setItem('ng.mail-address',e.target.value.trim())};$('#open-mail').onclick=sendGameMail;$('#score-game').onclick=scoreGame;$('#dead-stones-toggle').onclick=toggleDeadSuggestions;$('#ai-territory-toggle').onclick=toggleAiOwnership;$('#undo').onclick=previous;$('#redo').onclick=next;$('#previous').onclick=previous;$('#next').onclick=next;$('#first').onclick=()=>navigateTo(root);$('#last').onclick=()=>{let n=current;while(n.children?.length)n=preferredChild(n);navigateTo(n)};$('#pass').onclick=()=>appendMove(0,0,true);$('#main-line').onclick=()=>{$('#main-line').classList.toggle('active');refreshTree()};$('#collapse-tree').onclick=()=>{treePan.x=0;treePan.y=0;$('#tree-scroll').scrollTo({left:0,top:0,behavior:'smooth'});refreshTree()};bindTreePan();$('#review-game').onclick=reviewGame;
  $('#cancel-review').onclick = cancelReview;
  $('#review-slider').oninput = e => jumpReview(Number(e.target.value));
  $('#review-curve').onclick = e => {
@@ -2370,7 +2397,7 @@ function bind(){
      try { appendMove(point.x, point.y); }
      catch (error) { toast(error.message || tr('illegal')); }
    },
- });canvas.onkeydown=e=>{if(e.key==='ArrowLeft')previous();if(e.key==='ArrowRight')next(0)};window.addEventListener('resize',()=>{resizeCanvas();refreshTree()});new ResizeObserver(()=>{resizeCanvas();refreshTree()}).observe($('#board-wrap'));
+ });canvas.onkeydown=e=>{if(e.key==='ArrowLeft')previous();if(e.key==='ArrowRight')next()};window.addEventListener('resize',()=>{resizeCanvas();refreshTree()});new ResizeObserver(()=>{resizeCanvas();refreshTree()}).observe($('#board-wrap'));
  $('#save-comment').onclick=()=>{if(updateComment($('#comment').value))toast(tr('commentSaved'))};$('#edit-info').onclick=openGameInfo;$('#info-dialog form').onsubmit=applyGameInfo;$('#edit-rules').oninput=e=>e.target.setCustomValidity('');$('#library-search').oninput=refreshLibrary;
  $('#font-size').oninput=e=>{$('#font-value').value=`${e.target.value} px`;document.documentElement.style.setProperty('--font',`${e.target.value}px`)};$('#preview-sound').onclick=()=>playSound($('#placement-sound').value);$('#theme').onchange=e=>applyInterfaceTheme(e.target.value);$('#motion').onchange=e=>{prefs.motion=e.target.value;drawBoard()};$('#board-material').onchange=e=>{prefs.board=e.target.value;drawBoard()};$('#stone-material').onchange=e=>{prefs.stones=e.target.value;drawBoard();drawStonePreviews()};$('#settings-dialog form').onsubmit=applySettings;$('#settings-dialog').addEventListener('close',()=>{if($('#settings-dialog').returnValue!=='default')restoreSettings()});
  $('#install-app').onclick=async()=>{if(pendingInstall){pendingInstall.prompt();pendingInstall=null;$('#install-app').hidden=true}};window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();pendingInstall=e;$('#install-app').hidden=false});window.addEventListener('beforeunload',e=>{if(root&&dirty){saveRecovery();e.preventDefault();e.returnValue=''}});

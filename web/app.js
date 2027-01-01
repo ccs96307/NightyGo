@@ -1316,6 +1316,7 @@ function fightHints(r) {
     .filter(([,count]) => count).map(([key,count]) => tr(key,{count}));
 }
 function scoreGame() {
+  if (variationPreview) closeVariation();
   showRuleEstimate = !showRuleEstimate;
   showDeadSuggestions = false;
   if (showRuleEstimate) {
@@ -1329,6 +1330,7 @@ function scoreGame() {
   drawBoard();
 }
 function toggleDeadSuggestions() {
+  if (variationPreview) closeVariation();
   showDeadSuggestions = !showDeadSuggestions;
   if (showDeadSuggestions) {
     const r = currentRuleEstimate();
@@ -1357,6 +1359,8 @@ function invalidateAiTerritory() {
 
 async function toggleAiOwnership() {
   if (!engineReady) return;
+  // Ownership always describes the actual position, never a hypothetical PV.
+  if (variationPreview) closeVariation();
   showAiOwnership = !showAiOwnership;
   if (showAiOwnership) showRuleEstimate = showDeadSuggestions = false;
   updateOverlayToggles();

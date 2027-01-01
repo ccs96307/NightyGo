@@ -64,6 +64,7 @@ try {
   await page.selectOption('#motion', 'off');
   await page.click('#save-settings');
   await page.click('#model-center');
+  await page.waitForSelector('#model-dialog[open]');
   await page.setInputFiles('#model-file', model);
   await page.waitForFunction(() => Boolean(document.querySelector('#model-select').value));
   const id = await page.inputValue('#model-select');
@@ -71,6 +72,7 @@ try {
   await page.click('#save-ai-config');
   const coldMs = await activate(), cold = await metrics();
   await page.click('#model-center');
+  await page.waitForSelector('#model-dialog[open]');
   const warmMs = await activate(), warm = await metrics();
   await page.reload();
   await ready();
@@ -87,6 +89,7 @@ try {
   await page.locator('.candidate-row[data-best][data-evaluated]').waitFor();
   await page.click('#analyze-position');
   await page.click('#model-center');
+  await page.waitForSelector('#model-dialog[open]');
   await page.setInputFiles('#model-file', model);
   await page.waitForFunction(id => document.querySelector('#model-select').value !== id, id);
   const second = await page.inputValue('#model-select');
@@ -101,6 +104,7 @@ try {
   await page.reload();
   await page.waitForFunction(() => Boolean(window.releaseLoad));
   await page.click('#model-center');
+  await page.waitForSelector('#model-dialog[open]');
   await page.click('#load-model');
   assert.equal((await metrics()).workers, 1);
   await page.selectOption('#model-select', id);
@@ -110,6 +114,7 @@ try {
   // Intercept the catalog link with the same fixture: no network dependency.
   await page.route('**/*.bin.gz', route => route.fulfill({path:model, contentType:'application/octet-stream'}));
   await page.click('#model-center');
+  await page.waitForSelector('#model-dialog[open]');
   await page.locator('[data-model-url]').first().click();
   await ready();
   const installed = await metrics();

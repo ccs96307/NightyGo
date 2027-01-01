@@ -119,7 +119,8 @@ try {
     return [document.querySelector('#move-count').textContent, document.querySelector('#analysis-results').hidden,
       document.querySelector('#candidate-list').childElementCount, document.querySelector('#board-estimate').hidden];
   }, size);
-  assert.ok(await page.isVisible('#analysis-performance'));
+  // A promoted subtree can be ready before the first new timed dispatch.
+  await page.waitForSelector('#analysis-performance:visible');
   await page.click('#analysis-performance summary');
   await page.waitForFunction(() => /ms/.test(document.querySelector('[data-metric=inferenceMs]').textContent));
   const elapsed = () => page.evaluate(() => Math.round(performance.now() - window.playTime));

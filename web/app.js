@@ -134,6 +134,13 @@ for (const [locale, cachedVisits] of Object.entries({
   'zh-Hant':'上次搜尋 · {visits} 次', 'zh-Hans':'上次搜索 · {visits} 次',
   en:'Previous search · {visits} visits', ja:'前回の探索 · {visits} 回', ko:'이전 탐색 · {visits}회',
 })) I18N[locale].cachedVisits = cachedVisits;
+for (const [locale, [gpuRecovering, gpuRecoveryFailed, gpuRecoveryCancelled, cancelGpuRecovery]] of Object.entries({
+  'zh-Hant':['WebGPU 裝置連線中斷，正在從本機重新載入模型…', '無法恢復 WebGPU。請在「設定 AI」重新載入模型。', '已取消恢復。請在「設定 AI」載入模型。', '取消恢復'],
+  'zh-Hans':['WebGPU 设备连接中断，正在从本机重新加载模型…', '无法恢复 WebGPU。请在“设置 AI”中重新加载模型。', '已取消恢复。请在“设置 AI”中加载模型。', '取消恢复'],
+  en:['WebGPU device lost. Reloading the local model…', 'WebGPU recovery failed. Reload the model in Configure AI.', 'Recovery cancelled. Load a model in Configure AI.', 'Cancel recovery'],
+  ja:['WebGPU との接続が切れたため、端末のモデルを再読み込み中…', 'WebGPU を復旧できません。「AI 設定」でモデルを再読み込みしてください。', '復旧を中止しました。「AI 設定」でモデルを読み込んでください。', '復旧を中止'],
+  ko:['WebGPU 연결이 끊어져 로컬 모델을 다시 불러오는 중…', 'WebGPU 복구 실패. AI 설정에서 모델을 다시 불러오세요.', '복구를 취소했습니다. AI 설정에서 모델을 불러오세요.', '복구 취소'],
+})) Object.assign(I18N[locale], {gpuRecovering, gpuRecoveryFailed, gpuRecoveryCancelled, cancelGpuRecovery});
 let language = initialLanguage();
 const savedPrefs = readStore('ng.preferences', null);
 let prefs = Object.assign({board:savedPrefs?'wood':'night',stones:savedPrefs?'classic':'moon',size:19,font:17,sound:'01',motion:'full',theme:'dark'}, savedPrefs || {});
@@ -305,10 +312,46 @@ function terminateEngineWorker() {
   if (root) drawBoard();
   refreshAnalysisButton();
 }
+let deviceMessage = null;
+
+function deviceStatus(key) {
+  deviceMessage = key;
+  $('#engine-message').textContent = tr(key);
+  refreshGpuLanguage();
+  refreshAnalysisButton();
+  refreshAiSetup();
+  if (key === 'gpuRecoveryFailed') toast(tr(key), 6500);
+}
+
+function createEngineWorker() {
+  const worker = new Worker(new URL('./engine-worker.js', import.meta.url));
+  // The retry budget belongs to this worker lineage. Even a loss after a
+  // successful automatic reload must not start an endless reload loop.
+  const isRetry = Boolean(modelLoad?.recovery);
+  worker.addEventListener('message', ({data}) => {
+    if (worker !== engineWorker || data?.type !== 'deviceLost') return;
+    const pending = modelLoad;
+    const id = pending?.id || activeModelId;
+    const resume = analysisActive;
+    stopAnalysis();
+    if (pending) cancelModelLoad();
+    else terminateEngineWorker();
+    // Do not replace a user's new selection or replay AI moves / reviews.
+    if (isRetry || !id || (!pending && (modelDownload || $('#model-dialog').open))) {
+      deviceStatus('gpuRecoveryFailed');
+      return;
+    }
+    deviceStatus('gpuRecovering');
+    loadSelectedModel({id, automatic:pending?.automatic ?? true, recovery:{resume}})
+      .catch(() => deviceStatus('gpuRecoveryFailed'));
+  });
+  return worker;
+}
+
 let notifiedRulesRoot = null, notifiedRulesName = '';
 function engineRequest(type, payload = {}, onAnalysisUpdate) {
   return new Promise((resolve, reject) => {
-    if (!engineWorker) engineWorker = new Worker(new URL('./engine-worker.js', import.meta.url));
+    if (!engineWorker) engineWorker = createEngineWorker();
     const worker = engineWorker, requestedRoot = root;
     const requestId = ++engineRequestId;
     if (type === 'analyzeCandidates') liveRequestId = requestId;
@@ -423,7 +466,7 @@ function refreshAiSetup(){
     reviewSession = null;
     renderReviewResults();
   }
-  const config=storedAiConfig();const modelReady=modelAvailable||Boolean(activeModelId);$('#ai-model-status').textContent=modelReady?tr('setupReady'):tr('setupMissing');$('#ai-profile-status').textContent=config?tr('setupReady'):tr('setupMissing');$('#ai-model-status').className=modelReady?'is-ready':'is-missing';$('#ai-profile-status').className=config?'is-ready':'is-missing';$('#ai-setup-message').textContent=engineReady&&config?tr(modelBackendGpu?'gpuReadyComplete':'modelLoadedCpu',{version:modelVersion}):gpuState==='available'&&!config?tr('gpuReadySetupPrompt'):gpuState==='available'&&!modelReady?tr('gpuReadyModelPrompt'):gpuState==='available'?tr('gpuReadyComplete'):tr('gpuBeforeSetup');$('#ai-config-status').textContent=config?tr('profileReady'):tr('profileMissing');$('#export-ai-config').disabled=!config}
+  const config=storedAiConfig();const modelReady=modelAvailable||Boolean(activeModelId);$('#ai-model-status').textContent=modelReady?tr('setupReady'):tr('setupMissing');$('#ai-profile-status').textContent=config?tr('setupReady'):tr('setupMissing');$('#ai-model-status').className=modelReady?'is-ready':'is-missing';$('#ai-profile-status').className=config?'is-ready':'is-missing';$('#ai-setup-message').textContent=deviceMessage?tr(deviceMessage):engineReady&&config?tr(modelBackendGpu?'gpuReadyComplete':'modelLoadedCpu',{version:modelVersion}):gpuState==='available'&&!config?tr('gpuReadySetupPrompt'):gpuState==='available'&&!modelReady?tr('gpuReadyModelPrompt'):gpuState==='available'?tr('gpuReadyComplete'):tr('gpuBeforeSetup');$('#ai-config-status').textContent=config?tr('profileReady'):tr('profileMissing');$('#export-ai-config').disabled=!config}
 function fillAiProfileFields(config) {
   $('#search-visits').value = String(config.searchVisits);
   $('#search-time').value = String(config.maxSearchTimeMs);
@@ -431,7 +474,9 @@ function fillAiProfileFields(config) {
 function saveAiConfig(config){const valid=validateAiConfig(config);localStorage.setItem('ng.ai-profile',JSON.stringify(valid));refreshAiSetup();return valid}
 function downloadAiConfig(){const config=saveAiConfig({format:DEFAULT_AI_CONFIG.format,version:DEFAULT_AI_CONFIG.version,searchVisits:Number($('#search-visits').value),maxSearchTimeMs:Number($('#search-time').value)});const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function importAiConfig(file){if(!file)return;let config;try{config=parseAiConfig(await file.text())}catch(error){const key=({'AI profile is not valid JSON.':'profileJsonInvalid','AI profile must be a JSON object.':'profileObjectInvalid','Unsupported AI profile format or version.':'profileVersionInvalid','searchVisits must be 32, 128, or 512.':'profileVisitsInvalid','maxSearchTimeMs must be 5000, 15000, or 30000.':'profileTimeInvalid'})[error.message]||'profileImportFailed';throw Error(tr(key))}saveAiConfig(config);fillAiProfileFields(config);toast(tr('profileImported'))}
-async function openModelCenter(){resumeAnalysisAfterConfig=analysisActive;if(analysisTask){if(analysisActive)stopAnalysis();await analysisTask}try{await refreshModels()}catch(error){$('#model-advice').textContent=error.message}fillAiProfileFields(storedAiConfig() || DEFAULT_AI_CONFIG);$('#model-dialog').showModal()}
+async function openModelCenter(){
+  if (modelLoad?.recovery) cancelModelLoad();
+  resumeAnalysisAfterConfig=analysisActive;if(analysisTask){if(analysisActive)stopAnalysis();await analysisTask}try{await refreshModels()}catch(error){$('#model-advice').textContent=error.message}fillAiProfileFields(storedAiConfig() || DEFAULT_AI_CONFIG);$('#model-dialog').showModal()}
 async function importModel(file) {
   if (!file) return;
   const input = $('#model-file');
@@ -520,10 +565,12 @@ function closeModelProgress() {
 
 function cancelModelLoad() {
   if (!modelLoad) return;
-  modelLoad.controller.abort();
+  const {controller, recovery} = modelLoad;
+  controller.abort();
   modelLoad = null;
   terminateEngineWorker();
   closeModelProgress();
+  if (recovery) deviceStatus('gpuRecoveryCancelled');
 }
 
 async function activateModel(job, downloaded) {
@@ -546,6 +593,7 @@ async function activateModel(job, downloaded) {
     if (size !== boardSize()) throw Error(tr('boardSizeChanged'));
     localStorage.setItem('ng.last-model-id', id);
     activeModelId = id;
+    deviceMessage = null;
     engineBoardSize = size;
     engineReady = true;
     modelBackendGpu = loaded.gpu;
@@ -565,17 +613,26 @@ async function activateModel(job, downloaded) {
     terminateEngineWorker();
     refreshGpuLanguage();
     refreshAiSetup();
+    if (job.recovery) {
+      deviceStatus('gpuRecoveryFailed');
+      return;
+    }
     throw error;
   } finally {
+    clearTimeout(job.timeout);
     // Never hide a newer selection's progress or install a retired worker.
     if (modelLoad === job) {
       modelLoad = null;
       closeModelProgress();
+      if (job.recovery) {
+        refreshAnalysisButton();
+        if (job.recovery.resume && engineReady && !analysisActive && !$('#model-dialog').open) toggleAnalysis();
+      }
     }
   }
 }
 
-async function loadSelectedModel({automatic=false, id=$('#model-select').value, downloaded=null}={}) {
+async function loadSelectedModel({automatic=false, id=$('#model-select').value, downloaded=null, recovery=null}={}) {
   if (!id) throw Error(tr('needModel'));
   if (!automatic && !storedAiConfig()) throw Error(tr('needProfile'));
   if (automatic && !storedAiConfig()) saveAiConfig(DEFAULT_AI_CONFIG);
@@ -592,9 +649,16 @@ async function loadSelectedModel({automatic=false, id=$('#model-select').value, 
     return;
   }
   if (downloaded) setModelProgressStage('load',{status:'initializingEngine'});
-  else beginModelProgress(automatic ? 'background' : 'foreground');
-  const job = {id, size, automatic, controller:new AbortController()};
+  else if (!recovery || !automatic) beginModelProgress(automatic ? 'background' : 'foreground');
+  const job = {id, size, automatic, recovery, controller:new AbortController()};
   modelLoad = job;
+  if (recovery) {
+    job.timeout = setTimeout(() => {
+      if (modelLoad !== job) return;
+      cancelModelLoad();
+      deviceStatus('gpuRecoveryFailed');
+    }, 90_000);
+  } else deviceMessage = null;
   job.promise = activateModel(job, downloaded);
   return job.promise;
 }
@@ -681,7 +745,13 @@ function renderCandidates() {
   if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   updateBoardCandidateCallout();
 }
-function refreshAnalysisButton(){const button=$('#analyze-position');if(!button)return;button.textContent=tr(analysisActive?'stopAnalysis':'analyzePosition');button.setAttribute('aria-pressed',String(analysisActive));button.classList.toggle('is-running',analysisActive);button.disabled=!engineReady||analysisStopping||exclusiveAiAction;
+function refreshAnalysisButton() {
+  const button = $('#analyze-position');
+  const recovering = Boolean(modelLoad?.recovery);
+  button.textContent = tr(recovering ? 'cancelGpuRecovery' : analysisActive ? 'stopAnalysis' : 'analyzePosition');
+  button.setAttribute('aria-pressed', String(analysisActive));
+  button.classList.toggle('is-running', analysisActive || recovering);
+  button.disabled = !recovering && (!engineReady || analysisStopping || exclusiveAiAction);
   $('#review-game').disabled = $('#play-ai').disabled = !engineReady || exclusiveAiAction;
   $('#model-center').disabled = exclusiveAiAction;
   updateOverlayToggles();
@@ -765,6 +835,7 @@ async function runAnalysisSession() {
   }
 }
 function toggleAnalysis() {
+  if (modelLoad?.recovery) { cancelModelLoad(); return; }
   if (exclusiveAiAction || !engineReady) return;
   if (analysisActive) {
     stopAnalysis();
@@ -1027,7 +1098,7 @@ for(const [locale,values] of Object.entries({
   ja:{downloadProgressSteps:'モデルのインストール状況',modelProgressBar:'モデルのインストール状況',downloadStepConnect:'モデル配信元に接続',downloadStepTransfer:'モデルをダウンロード',downloadStepStorage:'ブラウザーに保存',downloadStepLoad:'AIエンジンを読み込み',downloadConnected:'接続しました。モデルをダウンロードしています…',downloadProgressIndeterminate:'ファイルサイズが不明なため、ダウンロード中の表示を続けます。',storageProgress:'保存済み {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} バッチ',modelStorageIncomplete:'ローカルモデルデータが不完全です。もう一度ダウンロードしてください。'},
   ko:{downloadProgressSteps:'모델 설치 진행 상황',modelProgressBar:'모델 설치 진행 상황',downloadStepConnect:'모델 서버 연결',downloadStepTransfer:'모델 다운로드',downloadStepStorage:'브라우저 저장 공간에 쓰기',downloadStepLoad:'AI 엔진 불러오기',downloadConnected:'연결되었습니다. 모델을 다운로드합니다…',downloadProgressIndeterminate:'파일 크기를 알 수 없어 다운로드 진행 애니메이션을 표시합니다.',storageProgress:'저장됨 {loaded}/{total} MB · {percent}% · {chunk}/{totalChunks} 묶음',modelStorageIncomplete:'로컬 모델 데이터가 불완전합니다. 다시 다운로드해 주세요.'}
 }))Object.assign(I18N[locale],values);
-function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(engineReady)$('#engine-message').textContent=tr(evaluationFailureKey || (modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu'),{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();renderPositionMetrics();renderCandidates()}else{renderReviewResults()}}}
+function refreshAiLanguage(){renderReviewResults();refreshAnalysisButton();if(aiProgressState)$('#ai-progress-message').textContent=tr(aiProgressState.key,aiProgressState.values);if($('#model-loading-dialog').open){$('#model-loading-status').textContent=tr(modelLoadingStage,modelLoadingValues);$('#model-loading-title').textContent=tr(modelProgressMode==='download'?'downloadingModel':'loadingModel');$('#model-progress-detail').textContent=modelProgressDetailKey?tr(modelProgressDetailKey,modelProgressDetailValues):''}if(deviceMessage)$('#engine-message').textContent=tr(deviceMessage);else if(engineReady)$('#engine-message').textContent=tr(evaluationFailureKey || (modelBackendGpu?'modelLoadedGpu':'modelLoadedCpu'),{version:modelVersion});if(!$('#analysis-results').hidden){if(analysisOutputType==='position'){updateCandidateVisitSummary();renderPositionMetrics();renderCandidates()}else{renderReviewResults()}}}
 function updateModelStepper(active,completeThrough=({connect:-1,download:0,save:1,load:2,complete:3}[active]??-1)){
   const steps=document.querySelectorAll('#model-progress-steps li');
   steps.forEach((step,index)=>{const state=index<=completeThrough?'complete':step.dataset.step===active?'active':'pending';step.dataset.state=state;if(state==='active')step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');step.querySelector('.step-indicator').textContent=state==='complete'?'✓':String(index+1)});

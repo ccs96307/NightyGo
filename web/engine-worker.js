@@ -30,7 +30,7 @@ function transformerRows(adapter, hardware) {
   const memory = hardware.deviceMemory; // approximate host RAM, not GPU memory
   if (cores < 4 || (memory && memory < 4) ||
       !(adapter.limits?.maxStorageBufferBindingSize >= 128 * 1024 * 1024)) return 1;
-  if (cores >= 8 && memory >= 8 && /^(nvidia|amd)$/i.test(info.vendor)) return 4;
+  if (cores >= 8 && memory >= 8 && /^(nvidia|amd)$/i.test(info.vendor)) return cores >= 12 ? 8 : 4;
   return 2;
 }
 async function configureInference(engine) {
@@ -78,7 +78,7 @@ async function load(data, onProgress = () => {}) {
   const gpu = !!moduleInstance.ccall('kgeBackendIsGpu','number',[],[]);
   // Unlike reviewBatch, tree predictions share a single serial MCTS history.
   // Never opt in on fallback adapters, on CPU or above either row limit.
-  if (gpu && adapterRows >= 2 && inferenceBatchLimit >= 2) moduleInstance._kgeSetTreePrefetch?.(1);
+  if (gpu && adapterRows >= 2 && inferenceBatchLimit >= 2) moduleInstance._kgeSetTreePrefetch?.(-1);
   return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu};
 }
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from time import perf_counter
 
 
 FIXTURES = Path(__file__).resolve().parent / "browser-tests" / "fixtures"
@@ -81,8 +82,12 @@ def capture(program, model, work):
         wait_for(lambda: engine.status == engine.READY)
         window._analysis_requested = True
         window._sync_engine_position(window.game.replay_position())
+        # Exclude startup and the post-search budget check. Like the web
+        # harness, measure from submitting the search to receiving a result.
+        started = perf_counter()
         search = engine.request_search(player, max_visits=1024, include_analysis=True)
         wait_for(lambda: search in responses)
+        elapsed = perf_counter() - started
         budget = engine.send_command("kata-get-param maxVisits")
         wait_for(lambda: budget in responses)
         if responses[budget] != "500" or not metrics or metrics[-1].visits != 1024:
@@ -104,6 +109,7 @@ def capture(program, model, work):
         return dict(
             engine="desktop-gtp", sgfSha256=digest(SGF), modelSha256=digest(model),
             currentPlayer=player, rules=window.game.rules, komi=float(window._controller.root.values("KM")[0]),
+            timing=dict(totalMs=elapsed * 1000, vps=root.visits / elapsed),
             requestedRootVisits=1024, childVisits="shared tree child visits", moveInfos=candidates,
             rootInfo=dict(visits=root.visits, winrate=root.winrate, scoreLead=root.score_lead),
         )

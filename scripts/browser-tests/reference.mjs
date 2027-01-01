@@ -27,34 +27,95 @@ const gpu = softwareGpu || process.argv.includes('--webgpu');
 const args = gpu ? ['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--enable-features=Vulkan',
   '--use-angle=vulkan','--disable-vulkan-surface'] : ['--disable-gpu','--disable-unsafe-webgpu'];
 if (softwareGpu) args.push('--enable-unsafe-swiftshader','--use-vulkan=swiftshader','--use-angle=swiftshader');
-const browser = await chromium.launch({channel:'chrome', args});
+args.push('--mute-audio','--ozone-platform=headless');
+const browser = await chromium.launch({channel:'chrome', headless:true, args});
+console.log('[reference] Chrome '+browser.version()+' · '+(limitsOnly?'SwiftShader limit':gpu?'GPU':'WASM CPU'));
 try {
-  const page = await browser.newPage({serviceWorkers:'block'});
-  await page.route('**/reference-batch-worker.js', route => route.fulfill({
-    path:fileURLToPath(new URL('./reference-batch-worker.js',import.meta.url)), contentType:'text/javascript',
-  }));
-  await page.goto(url);
   for (const [model, expected] of Object.entries(references)) {
     if (limitsOnly && !model.includes('b11c768')) continue;
+    // No app launch, IndexedDB restore or background warmup competing with
+    // the test. Keep the actual origin, production engine and model URLs.
+    const page = await browser.newPage({serviceWorkers:'block'});
+    page.on('console', message => {
+      if (message.type()==='error' || message.text().startsWith('[reference]'))
+        console.error(message.text());
+    });
+    page.on('pageerror', error => console.error('[reference] page error:', error.message));
+    page.on('crash', () => console.error('[reference] renderer crashed:', model));
+    page.on('requestfailed', request =>
+      console.error('[reference] request failed:', request.url(),request.failure()?.errorText));
+    const harness = new URL('reference.html',url).href;
+    await page.route(harness, route => route.fulfill({contentType:'text/html',body:'<!doctype html><title>Reference</title><link rel="icon" href="data:,">'}));
+    await page.goto(harness);
+    await page.unroute(harness);
+    if (gpu && !limitsOnly) {
+      await page.route('**/reference-batch-worker.js', route => route.fulfill({
+        path:fileURLToPath(new URL('./reference-batch-worker.js',import.meta.url)), contentType:'text/javascript',
+      }));
+    }
     const results = await page.evaluate(async ({model, moves, gpu, limitsOnly}) => {
-      const worker = new Worker('reference-batch-worker.js');
+      const log = text => console.info('[reference] '+model+' · '+text);
+      // Only retry transport errors: a bad model, backend or inference must
+      // fail the gate on its first occurrence. Include reading the response
+      // body in the deadline, not just opening the connection.
+      async function download() {
+        for (let attempt=1; ; ++attempt) {
+          const start = performance.now();
+          let status;
+          try {
+            log('download attempt '+attempt+'/3');
+            const response = await fetch('assets/models/'+model, {
+              cache:'no-store', signal:AbortSignal.timeout(90000),
+            });
+            status = response.status;
+            if (!response.ok) throw Error('HTTP '+status);
+            const bytes = await response.arrayBuffer();
+            if (!bytes.byteLength) throw Error('empty response');
+            log(bytes.byteLength+' compressed bytes in '+Math.round(performance.now()-start)+' ms');
+            return bytes;
+          } catch (error) {
+            const transient = !status || status===408 || status===429 || status>=500 ||
+              (status===200 && ['AbortError','TimeoutError','TypeError'].includes(error.name));
+            if (!transient || attempt===3) throw Error(model+' download failed: '+error);
+            log('retrying transport failure: '+error);
+            await new Promise(resolve => setTimeout(resolve,500*attempt));
+          }
+        }
+      }
+      const bytes = await download();
+      const worker = new Worker(gpu && !limitsOnly ? 'reference-batch-worker.js' : 'engine-worker.js');
       let requestId = 0;
-      function request(type, args) {
-        return new Promise((resolve, reject) => {
-          const id = ++requestId;
-          worker.onerror = event => reject(Error(event.message));
-          worker.onmessage = ({data}) => {
-            if (data.requestId !== id) return;
-            if (data.type === 'error') reject(Error(data.message));
-            if (data.type === 'loaded' || data.type === type) resolve(data.result);
-          };
-          worker.postMessage({type, requestId:id, ...args}, args.bytes ? [args.bytes] : []);
-        });
+      async function request(type, args) {
+        const id = ++requestId, label = '#'+id+' '+type;
+        const timeoutMs = ['referenceBatch','reviewBatch'].includes(type) ? 300000 : 150000;
+        const start = performance.now();
+        let timer;
+        log('starting '+label);
+        const heartbeat = setInterval(() => log(label+' still waiting '+Math.round((performance.now()-start)/1000)+'s'),20000);
+        try {
+          const result = await new Promise((resolve,reject) => {
+            const fail = reason => reject(Error(model+' '+label+': '+reason));
+            timer = setTimeout(() => fail('worker timed out after '+timeoutMs/1000+'s'), timeoutMs);
+            worker.onerror = event => fail(event.message+' at '+event.filename+':'+event.lineno);
+            worker.onmessageerror = () => fail('unreadable worker response');
+            worker.onmessage = ({data}) => {
+              if (data.requestId !== id) return;
+              if (data.type === 'error') fail(data.message);
+              else if (data.type === 'progress') log(label+' '+data.stage);
+              else if (data.type === (type==='load'?'loaded':type)) resolve(data.result);
+            };
+            worker.postMessage({type, requestId:id, ...args}, args.bytes ? [args.bytes] : []);
+          });
+          log(label+' finished in '+Math.round(performance.now()-start)+' ms');
+          return result;
+        } finally {
+          clearTimeout(timer);
+          clearInterval(heartbeat);
+        }
       }
       try {
-        const network = await fetch('assets/models/' + model);
-        if (!network.ok) throw Error(model + ' returned HTTP ' + network.status);
-        const loaded = await request('load', {bytes:await network.arrayBuffer(), size:19});
+        const loaded = await request('load', {bytes, size:19});
+        log('backend '+JSON.stringify(loaded));
         if (loaded.gpu !== gpu) throw Error('Reference test loaded the wrong backend');
         if (limitsOnly) return loaded.inferenceBatchLimit;
         const results = [], frames = [];
@@ -64,10 +125,11 @@ try {
           const toPlay = reply === null ? 2 : 1;
           frames.push({moves:sequence, toPlay});
           const result = await request('analyze', {moves:sequence, toPlay, komi:6.5, rules:'Chinese-OGS'});
+          if (result.rulesFallback) throw Error('Unexpected rules fallback: '+result.rulesFallback);
           results.push([result.whiteWinrate, result.winrate, result.value[4]]);
           if (reply === null && gpu) {
             const differences = await request('referenceBatch', {moves});
-            if (!differences.every(delta => Number.isFinite(delta) && delta < .04)) {
+            if (differences.length !== 16 || !differences.every(delta => Number.isFinite(delta) && delta < .04)) {
               throw Error(model+' changed policy/value outputs when batching 16 leaves: '+differences);
             }
           }
@@ -85,7 +147,7 @@ try {
       } finally {
         worker.terminate();
       }
-    }, {model,moves,gpu,limitsOnly});
+    }, {model,moves,gpu,limitsOnly}).finally(() => page.close());
     if (limitsOnly) {
       assert.equal(results,1,'The strong model must split large WebGPU leaf batches');
       console.log('PASS strong WebGPU model batch limit',results);

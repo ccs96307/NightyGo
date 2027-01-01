@@ -66,6 +66,8 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 --directory web >/tmp/nightygo-http.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
+          curl --silent --show-error --fail --retry 6 --retry-connrefused --retry-delay 1 --max-time 5 \
+            --output /dev/null http://127.0.0.1:8000/engine-worker.js
           node scripts/browser-tests/variation.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
           node scripts/browser-tests/model-reuse.mjs vendor/katago-webgpu/cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz
           node scripts/browser-tests/model-cancel.mjs
@@ -83,23 +85,42 @@ jobs:
             kata1-tf2-b10c384-s2941M-d5872M.bin.gz \
             kata1-tf3-b10c512-s3203M-d5937M.bin.gz \
             kata1-tf3-b11c768-s12502M-d6619M.bin.gz; do
-            curl --fail --location --retry 3 \
+            echo "Fetching $model"
+            curl --fail --location --retry 4 --retry-connrefused --retry-max-time 480 \
+              --connect-timeout 15 --max-time 300 --speed-limit 16384 --speed-time 45 \
               "https://media.katagotraining.org/uploaded/networks/models/kata1/${model}" \
-              --output "web/assets/models/${model}"
+              --output "web/assets/models/${model}.part"
+            gzip --test "web/assets/models/${model}.part"
+            mv "web/assets/models/${model}.part" "web/assets/models/${model}"
+            sha256sum "web/assets/models/${model}"
           done
       - name: Compare production network predictions with native KataGo
-        timeout-minutes: 6
+        timeout-minutes: 18
         run: |
           python3 -m http.server 8001 --bind 127.0.0.1 --directory web >/tmp/nightygo-reference-http.log 2>&1 &
           server_pid=$!
-          trap 'kill "$server_pid"' EXIT
-          node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/
-          node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/ --check-gpu-limit
+          cleanup() {
+            if [[ "$?" != 0 ]]; then
+              echo "Recent reference requests:"
+              tail -n 40 /tmp/nightygo-reference-http.log
+              free -h
+              df -h /dev/shm
+            fi
+            kill "$server_pid" || true
+          }
+          trap cleanup EXIT
+          curl --silent --show-error --fail --retry 6 --retry-connrefused --retry-delay 1 --max-time 5 \
+            --output /dev/null http://127.0.0.1:8001/engine-worker.js
+          echo "Checking both production networks against native KataGo (WASM CPU)"
+          timeout --kill-after=15s 12m node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/
+          echo "Checking strong model admission on the fallback GPU"
+          timeout --kill-after=15s 5m node scripts/browser-tests/reference.mjs http://127.0.0.1:8001/ --check-gpu-limit
       - name: Verify web client and SGF unit tests
         run: |
           node --check web/app.js
           node --check web/engine-worker.js
           node --test web/tests/*.test.js
+          node scripts/browser-tests/tree-sgf.test.mjs
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload web app

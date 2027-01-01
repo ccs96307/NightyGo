@@ -1,0 +1,108 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1178,8 +1178,13 @@
+   // Register tiling (4x4 micro-tile/thread) on top of shared-memory tiling.
+   const char* gemmKernel = kgeGemmKernel;
+   auto tgemmInto = [&](wgpu::Buffer in, wgpu::Buffer out, int inC, int outC, wgpu::Buffer W, bool wInMajor) {
+     TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw, wInMajor?1u:0u, 0u,0u,0u};
++    if(wInMajor && !ctx->useFP16 && inC % 16 == 0 && outC % 32 == 0 && outC >= 128 && hw >= 128 && strcmp(gemmKernel,"tiledGemmRT") == 0) {
++      rec.dispatch("project", {wgMakeUniform(ctx,p), in, W, out},
++                   outC / 32, (hw+31)/32, batchSize);
++      return;
++    }
+     const int tile = strcmp(gemmKernel, "tiledGemmRT") == 0 ? 32 : 16;
+     rec.dispatch(gemmKernel, {wgMakeUniform(ctx,p), in, W, out},
+                  (uint32_t)((outC+tile-1)/tile), (uint32_t)((hw+tile-1)/tile), (uint32_t)batchSize);
+   };
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -487,8 +487,89 @@
+       if (o+8u < rt.outC) { rtOut[index+8u*rt.hw] = STO(c1[j]); }
+       if (o+16u < rt.outC) { rtOut[index+16u*rt.hw] = STO(c2[j]); }
+       if (o+24u < rt.outC) { rtOut[index+24u*rt.hw] = STO(c3[j]); }
+     }
++  }
++}
++
++// A 32x32 tile of independent outputs. Read four adjacent output-channel
++// weights as one vector; no dot() or cross-lane FP32 reduction.
++@group(0) @binding(2) var<storage, read> pw : array<vec4<f32>>;
++var<workgroup> projW : array<vec4f, 128>;
++var<workgroup> projX : array<f32, 512>;
++@compute @workgroup_size(8, 8)
++fn project(@builtin(workgroup_id) wid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>,
++           @builtin(local_invocation_index) tid : u32) {
++  let x = wid.y * 32u;
++  let o = wid.x * 8u;
++  let input = wid.z * rt.inC * rt.hw;
++  let stride = rt.outC / 4u;
++  var c0 = vec4f(0);
++  var c1 = vec4f(0);
++  var c2 = vec4f(0);
++  var c3 = vec4f(0);
++  for (var t = 0u; t < rt.inC; t += 16u) {
++    for (var e = tid; e < 128u; e += 64u) {
++      projW[e] = pw[(t + e / 8u) * stride + o + e%8u];
++    }
++    for (var e = tid; e < 512u; e += 64u) {
++      let xy = x + e % 32u;
++      var value = 0.0;
++      if (xy < rt.hw) { value = f32(rtIn[input + (t + e / 32u) * rt.hw + xy]); }
++      projX[e] = value;
++    }
++    workgroupBarrier();
++    for (var k = 0u; k < 16u; k += 4u) {
++      let w0 = projW[(k+0u)*8u + lid.y];
++      c0 += w0 * projX[(k+0u)*32u + lid.x + 0u];
++      c1 += w0 * projX[(k+0u)*32u + lid.x + 8u];
++      c2 += w0 * projX[(k+0u)*32u + lid.x + 16u];
++      c3 += w0 * projX[(k+0u)*32u + lid.x + 24u];
++      let w1 = projW[(k+1u)*8u + lid.y];
++      c0 += w1 * projX[(k+1u)*32u + lid.x + 0u];
++      c1 += w1 * projX[(k+1u)*32u + lid.x + 8u];
++      c2 += w1 * projX[(k+1u)*32u + lid.x + 16u];
++      c3 += w1 * projX[(k+1u)*32u + lid.x + 24u];
++      let w2 = projW[(k+2u)*8u + lid.y];
++      c0 += w2 * projX[(k+2u)*32u + lid.x + 0u];
++      c1 += w2 * projX[(k+2u)*32u + lid.x + 8u];
++      c2 += w2 * projX[(k+2u)*32u + lid.x + 16u];
++      c3 += w2 * projX[(k+2u)*32u + lid.x + 24u];
++      let w3 = projW[(k+3u)*8u + lid.y];
++      c0 += w3 * projX[(k+3u)*32u + lid.x + 0u];
++      c1 += w3 * projX[(k+3u)*32u + lid.x + 8u];
++      c2 += w3 * projX[(k+3u)*32u + lid.x + 16u];
++      c3 += w3 * projX[(k+3u)*32u + lid.x + 24u];
++    }
++    workgroupBarrier();
++  }
++  if (x + lid.x + 0u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 0u;
++    rtOut[idx + 0u*rt.hw] = STO(c0.x);
++    rtOut[idx + 1u*rt.hw] = STO(c0.y);
++    rtOut[idx + 2u*rt.hw] = STO(c0.z);
++    rtOut[idx + 3u*rt.hw] = STO(c0.w);
++  }
++  if (x + lid.x + 8u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 8u;
++    rtOut[idx + 0u*rt.hw] = STO(c1.x);
++    rtOut[idx + 1u*rt.hw] = STO(c1.y);
++    rtOut[idx + 2u*rt.hw] = STO(c1.z);
++    rtOut[idx + 3u*rt.hw] = STO(c1.w);
++  }
++  if (x + lid.x + 16u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 16u;
++    rtOut[idx + 0u*rt.hw] = STO(c2.x);
++    rtOut[idx + 1u*rt.hw] = STO(c2.y);
++    rtOut[idx + 2u*rt.hw] = STO(c2.z);
++    rtOut[idx + 3u*rt.hw] = STO(c2.w);
++  }
++  if (x + lid.x + 24u < rt.hw) {
++    let idx = (wid.z*rt.outC + (o + lid.y)*4u)*rt.hw + x + lid.x + 24u;
++    rtOut[idx + 0u*rt.hw] = STO(c3.x);
++    rtOut[idx + 1u*rt.hw] = STO(c3.y);
++    rtOut[idx + 2u*rt.hw] = STO(c3.z);
++    rtOut[idx + 3u*rt.hw] = STO(c3.w);
+   }
+ }
+
+ // ===========================================================================

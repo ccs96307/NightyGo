@@ -46,7 +46,7 @@ same_gpu_source() {
   done
 }
 known_revision=0
-for step in weights gpu-limits transformer readback wide-bottleneck rms-prefetch online-attention; do
+for step in weights gpu-limits transformer readback wide-bottleneck rms-prefetch online-attention vector-projection; do
   if same_gpu_source; then known_revision=1; fi
   (cd "$patch_dir" && patch --batch --fuzz=0 --silent -p1 < "$ROOT/scripts/katago-browser-$step.patch")
 done

@@ -1,4 +1,4 @@
-// Use a real CPU KataGo worker in an isolated profile. No visible window or GPU.
+// Headless CPU 9x9 or hardware 19x19 (--webgpu), with a real local network.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 
@@ -7,15 +7,19 @@ if (!model) throw Error('Pass the path to a KataGo .bin.gz network');
 assert.equal(new URL(url).hostname, '127.0.0.1');
 delete process.env.DISPLAY;
 delete process.env.WAYLAND_DISPLAY;
+const gpu = process.argv.includes('--webgpu');
+const size = gpu ? 19 : 9;
 const browser = await chromium.launch({
   headless:true, chromiumSandbox:true, channel:'chrome',
-  args:['--ozone-platform=headless', '--disable-gpu', '--disable-unsafe-webgpu', '--mute-audio'],
+  args:['--ozone-platform=headless','--mute-audio', ...(gpu
+    ? ['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface']
+    : ['--disable-gpu','--disable-unsafe-webgpu'])],
 });
 try {
   const page = await browser.newPage({viewport:{width:402,height:874}, locale:'en', serviceWorkers:'block'});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(gpu ? 60_000 : 20_000);
   // Withhold the obsolete stream's *final* response, not the search data.
   // A navigation must never depend on that acknowledgement.
   await page.addInitScript(() => {
@@ -33,7 +37,7 @@ try {
   });
   await page.goto(url);
   await page.click('#settings-open');
-  await page.selectOption('#board-size', '9');
+  await page.selectOption('#board-size', String(size));
   await page.selectOption('#motion', 'off');
   await page.click('#save-settings');
   const ai = '#ai-territory-toggle', rule = '#score-game', stop = '#analyze-position';
@@ -52,7 +56,7 @@ try {
   await page.click('#load-model');
   await page.waitForFunction(() => !document.querySelector('#model-dialog').open &&
     !document.querySelector('#analyze-position').disabled);
-  assert.match(await page.textContent('#gpu-status'), /CPU/);
+  assert.match(await page.textContent('#gpu-status'), gpu ? /WebGPU/ : /CPU/);
   await page.click(ai);
   await page.waitForSelector('#ai-territory-toggle[aria-busy=false]');
   assert.equal(await pressed(ai), 'true');
@@ -102,22 +106,29 @@ try {
     && document.querySelector('#winrate-label').textContent.startsWith(side)
     && document.querySelector('.candidate-row[data-best][data-evaluated]'), side);
   await fresh('Black');
-  const play = () => page.evaluate(() => {
+  const play = () => page.evaluate(size => {
+    window.playTime = performance.now();
     const canvas = document.querySelector('#go-board');
     const {left, top, width} = canvas.getBoundingClientRect();
-    const location = Array.from({length:81}, (_, i) => i).find(i =>
+    const location = Array.from({length:size*size}, (_, i) => i).find(i =>
       !window.played?.includes(i) && !document.querySelector('[data-candidate-loc="' + i + '"]'));
     (window.played ??= []).push(location);
-    const point = i => width * (.063 + .874 * i / 8);
+    const point = i => width * (.063 + .874 * i / (size-1));
     canvas.dispatchEvent(new PointerEvent('pointerdown', {pointerType:'mouse', isPrimary:true,
-      clientX:left + point(location % 9), clientY:top + point(Math.floor(location / 9))}));
+      clientX:left + point(location % size), clientY:top + point(Math.floor(location / size))}));
     return [document.querySelector('#move-count').textContent, document.querySelector('#analysis-results').hidden,
       document.querySelector('#candidate-list').childElementCount, document.querySelector('#board-estimate').hidden];
-  });
+  }, size);
+  assert.ok(await page.isVisible('#analysis-performance'));
+  await page.click('#analysis-performance summary');
+  await page.waitForFunction(() => /ms/.test(document.querySelector('[data-metric=inferenceMs]').textContent));
+  const elapsed = () => page.evaluate(() => Math.round(performance.now() - window.playTime));
   assert.deepEqual(await play(), ['1', true, 0, true]);
   await fresh('White');
+  const first = await elapsed();
   assert.deepEqual(await play(), ['2', true, 0, true]);
   await fresh('Black');
+  console.log('First fresh candidate UI observed after consecutive moves (ms)',first,await elapsed());
   assert.ok(await page.evaluate(() => window.droppedAck));
   const preview = await page.evaluate(async () => {
     for (const id of ['undo', 'redo', 'undo', 'redo', 'undo']) document.getElementById(id).click();
@@ -135,6 +146,7 @@ try {
   assert.equal(await pressed(stop), 'true');
   await page.click(stop);
   await page.waitForSelector('#analyze-position:enabled');
+  assert.ok(await page.isHidden('#analysis-performance'));
   assert.deepEqual(errors, []);
   console.log('PASS consecutive placements and rapid navigation with missing old stop acknowledgements');
   console.log('PASS independent standalone AI map, mutually exclusive rule and AI displays, analysis stop');

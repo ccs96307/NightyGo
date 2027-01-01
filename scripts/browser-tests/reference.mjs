@@ -143,6 +143,16 @@ try {
           rulesFallback || !(Math.abs(whiteWinrate-results[i%3][0]) < .0001))) {
           throw Error(model+' review differed from single-position inference: '+JSON.stringify(review));
         }
+        if (loaded.reviewWidth === 8) {
+          const eight = await request('reviewBatch', {
+            frames:Array.from({length:8},(_,i)=>frames[i%3]), komi:6.5, rules:'Chinese-OGS',
+          });
+          if (eight.length !== 8 || eight.some(({whiteWinrate,rulesFallback},i) =>
+              rulesFallback || whiteWinrate !== results[i%3][0])) {
+            throw Error(model+' B8 review not identical to single-position results');
+          }
+          log('B8 review matched every single-position rate exactly');
+        }
         return results;
       } finally {
         worker.terminate();

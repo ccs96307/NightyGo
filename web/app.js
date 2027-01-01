@@ -187,9 +187,18 @@ for (const [locale,[invalidEvaluation, gpuResourceLimit]] of Object.entries({
   ko:['엔진이 유효한 평가값을 반환하지 않아 분석을 중지했습니다. 모델을 다시 불러오세요.','이번 탐색이 GPU 자원 한도를 초과했습니다. AI 설정에서 더 작은 모델을 선택하고 다시 분석하세요.'],
 })) Object.assign(I18N[locale],{invalidEvaluation,gpuResourceLimit});
 
+for (const [locale, message] of Object.entries({
+  'zh-Hant':'搜尋記憶體接近上限。已暫停，落子或切換局面後重試。',
+  'zh-Hans':'搜索内存接近上限。已暂停，落子或切换局面后重试。',
+  en:'Near the search memory limit. Paused until the next move or position change.',
+  ja:'探索メモリの上限に近づいたため一時停止中です。着手または局面変更で再試行します。',
+  ko:'탐색 메모리 한도에 가까워 일시 정지했습니다. 착수 또는 국면 변경 시 재시도합니다.',
+})) I18N[locale].searchMemory = message;
+
 function engineFailure(message) {
   let key;
-  if (/exceeds the adapter|out of memory|out of device memory/i.test(message)) key = 'gpuResourceLimit';
+  if (message === 'KataGo search memory limit') key = 'searchMemory';
+  else if (/exceeds the adapter|out of memory|out of device memory/i.test(message)) key = 'gpuResourceLimit';
   else if (/empty neural-network output|non-finite (evaluation|move policy)/i.test(message)) key = 'invalidEvaluation';
   if (!key) return Error(message);
   console.warn('KataGo:', message);
@@ -786,9 +795,11 @@ function refreshAnalysisButton() {
   $('#model-center').disabled = exclusiveAiAction || openingModelCenter;
   updateOverlayToggles();
 }
+let resumeAfterPressure = null;
 function requestAnalysisRestart() {
   if (!analysisActive || analysisRestartPending) return;
   analysisRestartPending = true;
+  resumeAfterPressure?.();
   analysisRunId++;
   setAiProgress('analysisRunning');
   if (liveRequestId === null) return;
@@ -803,6 +814,7 @@ function stopAnalysis() {
   if (!analysisActive) return;
   analysisActive = false;
   analysisStopping = true;
+  resumeAfterPressure?.();
   analysisRunId++;
   engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId});
   refreshAnalysisButton();
@@ -830,7 +842,7 @@ async function analyzePositionPass(runId) {
     size:boardSize(), rules:root.props.RU?.[0] || '', handicap:Number(root.props.HA?.[0]) || 0});
   const preview = analysisPreviews.get(key);
   if (preview) updateCandidateSearch(preview, true);
-  await engineRequest('analyzeCandidates', request, data => {
+  const result = await engineRequest('analyzeCandidates', request, data => {
     if (!analysisActive || runId !== analysisRunId) return;
     analysisPerformance.update(data.performance);
     // The new root can initially have no searched moves. Do not replace an
@@ -839,6 +851,13 @@ async function analyzePositionPass(runId) {
     analysisPreviews.put(key, data);
     updateCandidateSearch(data);
   });
+  if (result?.memoryPaused && analysisActive && runId === analysisRunId) {
+    hideAiProgress();
+    $('#search-pressure').hidden = false;
+    await new Promise(resolve => { resumeAfterPressure = resolve; });
+    resumeAfterPressure = null;
+    $('#search-pressure').hidden = true;
+  }
 }
 async function runAnalysisSession() {
   try {

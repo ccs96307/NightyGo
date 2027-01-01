@@ -2,6 +2,19 @@
 // Only the NN submission and search-loop scheduling differ from KataGo's CLI.
 #include "../program/setup.h"
 
+#ifdef __EMSCRIPTEN__
+#include <compat/malloc.h>
+#include <emscripten/heap.h>
+
+// Linear memory never shrinks after a large model is unpacked. Measure
+// allocated blocks, not HEAPU8.length. Leave room for a final snapshot,
+// reclaiming the old root and the next evaluation.
+extern "C" KATAEVAL_EXPORT int kgeKataMemoryLow() {
+  const size_t ceiling = emscripten_get_heap_max();
+  return ceiling > 0 && mallinfo().uordblks >= ceiling - ceiling/5;
+}
+#endif
+
 LoadedModel* nightygoLoadedModel() { return gModel; }
 
 #include "nightygo-prefetch.inc"

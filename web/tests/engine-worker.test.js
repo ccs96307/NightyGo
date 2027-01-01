@@ -192,3 +192,17 @@ test('territory-only LRU keys full history and rules, evicts and never substitut
   for(let i=0;i<32;i++) await territory({...p,komi:i});
   assert.equal((await territory(p)).ownership[0],36);
 });
+
+test('memory pressure preserves real visits, pauses live work and rejects a fixed search', async () => {
+  const context = vm.createContext({self:{}, importScripts() {}, performance:{now:()=>0}, engine:{
+    _kgeKataMemoryLow:() => 1,
+  }});
+  vm.runInContext(source,context);
+  const analyze = vm.runInContext(`preparePosition=()=>''; moduleInstance=engine;
+    advanceTree=async()=>7312; treeSnapshot=()=>({rootVisits:7312,candidates:[]}); analyzeCandidates`,context);
+  const updates = [];
+  const result = await analyze({...request(1),continuous:true}, row=>updates.push(row), ()=>false);
+  assert.equal(result.memoryPaused,true);
+  assert.equal(updates[0].rootVisits,7312);
+  await assert.rejects(analyze(request(2), null, ()=>false), /search memory limit/);
+});

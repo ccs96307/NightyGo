@@ -297,6 +297,7 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
   if (shouldStop()) return {...latest, rounds, stopped:true};
   const rulesFallback = preparePosition(moves, toPlay, komi, rules, handicap);
   let count = await advanceTree(0), batch = 1, lastPublished = -Infinity;
+  let nextMemoryCheck = 0;
   const measure = continuous ? performanceWindow(count) : null;
   // The budget is for the entire root. A resumed round adds visits to the
   // retained tree, whose children all come from the same instant in time.
@@ -304,6 +305,19 @@ async function analyzeCandidates({moves, toPlay, komi, rules, handicap, visits =
     const target = count + visits, deadline = performance.now() + maxSearchTimeMs;
     rounds++;
     while (count < target && !shouldStop()) {
+      // mallinfo walks the heap. Sample infrequently; never reset visits
+      // or report a truncated search as a completed budget.
+      if (count >= nextMemoryCheck && moduleInstance._kgeKataMemoryLow) {
+        nextMemoryCheck = count + 1024;
+        if (moduleInstance._kgeKataMemoryLow()) {
+          if (!continuous) throw Error('KataGo search memory limit');
+          if (count > 0) {
+            latest = treeSnapshot(toPlay);
+            onUpdate?.({type:'analysisRoot',round:rounds,...latest});
+          }
+          return {...latest,rounds,rulesFallback,memoryPaused:true};
+        }
+      }
       const before = performance.now(), prior = count;
       count = await advanceTree(Math.min(batch, target - count));
       await yieldToWorker();

@@ -19,7 +19,7 @@ function fixture(autoReply = false) {
     root, current:root, board:[], path:[root], toPlay:1,
     analysisTask:new Promise(resolve => { stop = resolve; }),
     analysisActive:true, engineWorker:{}, engineReady:true, exclusiveAiAction:false,
-    activeModelId:'A', modelVersion:8, modelBackendGpu:false, reviewSession:null,
+    activeModelId:'A', modelVersion:8, modelBackendGpu:false, reviewWidth:4, reviewSession:null,
     ReviewBatchError, ReviewCache, reviewScope,
     gameKomi:() => Number(ctx.root.props.KM[0]), boardSize:() => 9,
     storedAiConfig:() => ({searchVisits:32, maxSearchTimeMs:5000}), movesForPath:() => [],

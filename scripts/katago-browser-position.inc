@@ -139,7 +139,7 @@ extern "C" KATAEVAL_EXPORT int kgeSetPosition(const int* locations, const int* o
 extern "C" KATAEVAL_EXPORT int kgeEvalReview(const int* data, int length, int count, double komi,
                                               const char* ruleText, int handicap, float* values) {
   try {
-    if(!gHandle || !data || !values || count < 1 || count > 4 || !std::isfinite(komi) ||
+    if(!gHandle || !data || !values || count < 1 || count > 8 || !std::isfinite(komi) ||
        handicap < 0 || handicap > gXLen*gYLen)
       throw std::runtime_error("Invalid review batch");
     Rules rules = Rules::getTrompTaylorish();

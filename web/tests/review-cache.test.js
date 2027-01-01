@@ -96,3 +96,15 @@ test('failed or partial results never poison the cache; bounded despite blocked 
   await review(blocked, nodes);
   assert.ok((await review(blocked, nodes)).every(f => f.cached));
 });
+
+test('negotiated B8 review uses one full dispatch plus tail with identical ordered rates', async () => {
+  const nodes = line('(;SZ[9];B[aa];W[bb];B[];W[cc];B[dd];W[ee];B[ff];W[gg];B[hh])');
+  const batches = [], results = [];
+  const cache = new ReviewCache(storage());
+  for await (const frame of cache.samples(nodes,scope(nodes), frames => {
+    batches.push(frames.length);
+    return evaluate(frames);
+  },undefined,8)) results.push(frame);
+  assert.deepEqual(batches,[8,2]);
+  assert.deepEqual(results, await review(new ReviewCache(storage()),nodes));
+});

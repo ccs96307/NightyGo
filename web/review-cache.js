@@ -62,7 +62,9 @@ export class ReviewCache {
     if (this.rates.size > this.limit) this.rates.delete(this.rates.keys().next().value);
   }
 
-  async *samples(line, scope, evaluate, isCurrent = () => true) {
+  async *samples(line, scope, evaluate, isCurrent = () => true, width = BATCH_SIZE) {
+    // Old workers accept four frames; only use B8 after a capability handshake.
+    const limit = width === 8 ? 8 : BATCH_SIZE;
     let prefix = scope, offset = 0;
     const pending = [];
     const runBatch = async () => {
@@ -100,7 +102,7 @@ export class ReviewCache {
         } else {
           // reviewFrames reuses one growing array; snapshot only pending misses.
           pending.push({key:prefix, index, move, visible, toPlay, moves:moves.slice()});
-          if (pending.length === BATCH_SIZE) yield* await runBatch();
+          if (pending.length === limit) yield* await runBatch();
         }
       }
       if (pending.length && isCurrent()) yield* await runBatch();

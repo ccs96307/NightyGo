@@ -117,7 +117,8 @@ async function load(data, onProgress = () => {}) {
   // Unlike reviewBatch, tree predictions share a single serial MCTS history.
   // Never opt in on fallback adapters, on CPU or above either row limit.
   if (gpu && adapterRows >= 2 && inferenceBatchLimit >= 2) moduleInstance._kgeSetTreePrefetch?.(-1);
-  return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu};
+  return {inferenceBatchLimit, reviewWidth:gpu && adapterRows >= 8 && inferenceBatchLimit >= 8 ? 8 : 4,
+    version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu};
 }
 
 function positionKey({moves, toPlay, komi, rules = '', handicap = 0}) {
@@ -140,7 +141,7 @@ function normalizeValue(vals) {
   vals[0]=probs[0]/probSum;vals[1]=probs[1]/probSum;vals[2]=probs[2]/probSum;
 }
 async function reviewBatch({frames, komi, rules = '', handicap = 0}) {
-  if (!Array.isArray(frames) || !frames.length || frames.length > 4) throw Error('Invalid review batch');
+  if (!Array.isArray(frames) || !frames.length || frames.length > 8) throw Error('Invalid review batch');
   const words = frames.reduce((n, frame) => n + 2 + frame.moves.length * 2, 0);
   const input = moduleInstance._malloc(words * 4);
   const output = moduleInstance._malloc(frames.length * 5 * 4);

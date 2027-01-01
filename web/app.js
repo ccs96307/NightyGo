@@ -156,6 +156,7 @@ let exclusiveAiAction = false;
 // Ownership display is opt-in. A live search may supply data, never intent.
 let ownershipPosition = null, ownershipJob = null;
 let analyzedKomi = null;
+let reviewWidth = 4;
 let modelBackendGpu=false,modelVersion=null,analysisOutputType='position',reviewSession=null,aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
 const skyStartedAt = performance.now() / 1000;
 const treePan = {x:0, y:0, width:320, height:240, root:null, dragging:false, moved:false, lastX:0, lastY:0};
@@ -596,6 +597,7 @@ async function activateModel(job, downloaded) {
     deviceMessage = null;
     engineBoardSize = size;
     engineReady = true;
+    reviewWidth = loaded.reviewWidth === 8 ? 8 : 4;
     modelBackendGpu = loaded.gpu;
     modelVersion = loaded.version;
     refreshGpuLanguage();
@@ -940,7 +942,7 @@ function reviewGame() {
       return results;
     };
     try {
-      for await (const frame of reviewCache.samples(line, scope, evaluate, stillCurrent)) {
+      for await (const frame of reviewCache.samples(line, scope, evaluate, stillCurrent, reviewWidth)) {
         if (!stillCurrent()) return;
         const {wr, cached} = frame;
         if (cached) session.reused++;

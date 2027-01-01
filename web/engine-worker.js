@@ -34,13 +34,16 @@ function transformerRows(adapter, hardware) {
   return 2;
 }
 async function configureInference(engine) {
-  if (!engine._kgeSetTransformerRows || !self.navigator?.gpu) return;
+  if (!engine._kgeSetTransformerRows || !self.navigator?.gpu) return 1;
   try {
     const adapter = await self.navigator.gpu.requestAdapter({powerPreference:'high-performance'});
-    engine._kgeSetTransformerRows(transformerRows(adapter, self.navigator));
+    const rows = transformerRows(adapter, self.navigator);
+    engine._kgeSetTransformerRows(rows);
+    return rows;
   } catch {
     // A failed optional hint must not prevent Dawn or WASM fallback loading.
     engine._kgeSetTransformerRows(1);
+    return 1;
   }
 }
 let warmedPosition = null, networkStarted = false;
@@ -57,7 +60,7 @@ async function load(data, onProgress = () => {}) {
   if (networkStarted) moduleInstance = null;
   await prepareModule();
   networkStarted = true;
-  await configureInference(moduleInstance);
+  const adapterRows = await configureInference(moduleInstance);
   onProgress('loadingNetwork');
   const path = '/nightygo-model.bin.gz';
   // The page transfers this ArrayBuffer. MEMFS may take ownership rather than
@@ -72,7 +75,11 @@ async function load(data, onProgress = () => {}) {
     moduleInstance.FS.unlink(path);
   }
   inferenceBatchLimit = moduleInstance._kgeInferenceBatchLimit();
-  return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu:!!moduleInstance.ccall('kgeBackendIsGpu','number',[],[])};
+  const gpu = !!moduleInstance.ccall('kgeBackendIsGpu','number',[],[]);
+  // Unlike reviewBatch, tree predictions share a single serial MCTS history.
+  // Never opt in on fallback adapters, on CPU or above either row limit.
+  if (gpu && adapterRows >= 2 && inferenceBatchLimit >= 2) moduleInstance._kgeSetTreePrefetch?.(1);
+  return {inferenceBatchLimit, version:moduleInstance.ccall('kgeModelVersion','number',[],[]),gpu};
 }
 
 function positionKey({moves, toPlay, komi, rules = '', handicap = 0}) {
@@ -275,6 +282,9 @@ self.onmessage=({data})=>{
       else if(data.type==='analyzeCandidates')result=await analyzeCandidates(data, message => self.postMessage({requestId:data.requestId, ...message}), () => data.requestId <= lastStoppedAnalysis);
       else if(data.type==='search')result=await searchMoves(data, () => data.requestId <= lastStoppedAnalysis);
       else throw new Error(`Unknown worker request: ${data.type}`);
+      if (data.type === 'analyzeCandidates' && data.diagnostics && moduleInstance._kgeTreePrefetchStats) {
+        result.treePrefetch = JSON.parse(moduleInstance.ccall('kgeTreePrefetchStats','string',[],[]));
+      }
       self.postMessage({requestId:data.requestId,type:data.type==='load'?'loaded':data.type,result});
       if (data.type === 'load' && data.warmup && result.gpu) {
         // Loading already succeeded. A later real request must report its own

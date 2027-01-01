@@ -115,3 +115,26 @@ test('software and low-resource adapters keep conservative transformer ceilings'
   assert.equal(rows(adapter, fast), 4);
   assert.equal(rows({...adapter,info:{vendor:'apple'}}, fast), 2);
 });
+
+test('paired tree inference requires both the device hint and the loaded FP32 engine', async () => {
+  const adapter = {info:{vendor:'nvidia'}, limits:{maxStorageBufferBindingSize:134217728}};
+  async function load(device, engineLimit, gpu = true) {
+    const calls = [];
+    const self = {navigator:{gpu:{requestAdapter:async () => device}, hardwareConcurrency:8,deviceMemory:8}};
+    const context = vm.createContext({self,importScripts() {},engine:{
+      FS:{writeFile() {},unlink() {}},
+      _kgeSetTransformerRows:n => calls.push('hint:'+n),
+      _kgeInferenceBatchLimit:() => engineLimit,
+      _kgeSetTreePrefetch:n => calls.push('pair:'+n),
+      ccall:name => name === 'kgeBackendIsGpu' ? Number(gpu) : 1,
+    }});
+    vm.runInContext(source, context);
+    await vm.runInContext('moduleInstance = engine; load({size:19,bytes:new ArrayBuffer(1)})', context);
+    return calls;
+  }
+  assert.deepEqual(await load(adapter,4), ['hint:4','pair:1']);
+  assert.deepEqual(await load(adapter,1), ['hint:4']);
+  assert.deepEqual(await load(adapter,16,false), ['hint:4']);
+  assert.deepEqual(await load(null,16), ['hint:1']);
+  assert.deepEqual(await load({...adapter,isFallbackAdapter:true},4), ['hint:1']);
+});

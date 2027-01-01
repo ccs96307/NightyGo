@@ -115,7 +115,7 @@ try {
       const timing = {workerLoadMs,rawMs,firstCandidate:null,firstEight:null};
       const started=performance.now();
       const data=await request('analyzeCandidates',{...position,visits:legacy?probe:visits,
-        maxSearchTimeMs:time,continuous:legacy,includeRootUpdates:true,candidateLocs:top},(msg,resolve,reject)=>{
+        maxSearchTimeMs:time,continuous:legacy,diagnostics:true,includeRootUpdates:true,candidateLocs:top},(msg,resolve,reject)=>{
         if(Number.isFinite(msg.rootVisits) && msg.rootVisits>=lastReported+32) {
           lastReported=msg.rootVisits;
           window.report(lastReported+' root visits');
@@ -140,7 +140,7 @@ try {
       if(data.candidates.length!==8)throw Error('Expected eight candidates, got '+data.candidates.length);
       timing.totalMs=performance.now()-started;
       timing.vps=(legacy ? probe : visits)*1000/timing.totalMs;
-      return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,timing,roundSeconds:timing.totalMs/1000,
+      return {device,loaded,workerSha256,glueSha256,wasmSha256,raw,timing,treePrefetch:data.treePrefetch,roundSeconds:timing.totalMs/1000,
         root:{visits:data.rootVisits,winrate:data.rootWinrate,scoreLead:data.rootScoreLead},candidates:data.candidates};
     }finally{worker.terminate();}
   },{device,checkRaw,handicap,modelUrl,modelSha256,moves,toPlay,komi,size,rules,visits,probe,cpu:!!values.cpu,legacy:!!values.legacy});

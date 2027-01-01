@@ -4,18 +4,7 @@
 
 LoadedModel* nightygoLoadedModel() { return gModel; }
 
-void nightygoForward(NNResultBuf& buf) {
-  auto output = std::make_shared<NNOutput>();
-  output->nnXLen = gXLen;
-  output->nnYLen = gYLen;
-  if(buf.includeOwnerMap) output->whiteOwnerMap = new float[gXLen*gYLen];
-  NNResultBuf* row = &buf;
-  std::vector<NNOutput*> outputs{output.get()};
-  NeuralNet::getOutput(gHandle, gInputs, 1, &row, outputs);
-  validateOutput(*output);
-  buf.result = std::move(output);
-  buf.hasResult = true;
-}
+#include "nightygo-prefetch.inc"
 
 namespace {
 std::unique_ptr<NNEvaluator> kataEval;
@@ -23,6 +12,13 @@ std::unique_ptr<Search> kataSearch;
 std::unique_ptr<SearchThread> kataThread;
 std::string kataJson;
 
+}  // namespace
+
+void nightygoForward(NNResultBuf& buf) {
+  treePrefetch.forward(buf, kataSearch.get(), kataThread.get());
+}
+
+namespace {
 void initKataSearch() {
   if(kataSearch) return;
   if(!recordPosition || !gHandle) throw std::runtime_error("No model or SGF position selected");
@@ -49,6 +45,7 @@ void initKataSearch() {
 
 void updateKataPosition(const RecordPosition* before, const RecordPosition& after) {
   if(!kataSearch) return;
+  treePrefetch.clearPosition();
   // SearchThread holds the old root's board, history, graph path and RNG.
   kataThread.reset();
   if(before && before->history.rules == after.history.rules && before->handicap == after.handicap &&
@@ -84,6 +81,7 @@ extern "C" KATAEVAL_EXPORT int kgeKataStep(int additionalVisits) {
     return static_cast<int>(kataSearch->getRootVisits());
   } catch(const std::exception& e) {
     gErr = e.what();
+    treePrefetch.clearPosition();
     kataThread.reset();
     kataSearch.reset();
     return -1;

@@ -18,6 +18,10 @@ async function check() {
     const model = fs.readFileSync(process.argv[2]);
     m.FS.writeFile('/model.bin.gz', model);
     assert.equal(await m.ccall('kgeLoad', 'number', ['string', 'number'], ['/model.bin.gz', 9], {async: true}), 1);
+    // Paired prefetch must never change Eigen's batch-dependent arithmetic.
+    const prefetchStats = () => JSON.parse(m.ccall('kgeTreePrefetchStats', 'string', [], []));
+    assert.equal(prefetchStats().enabled, false);
+    assert.equal(m.ccall('kgeSetTreePrefetch', 'number', ['number'], [1]), 0);
     const policy = m._malloc(82 * 4);
     const value = m._malloc(5 * 4);
     const owner = m._malloc(81 * 4);
@@ -148,6 +152,9 @@ async function check() {
     assert.equal(await kata(96), 128);
     const {rootInfo, moveInfos, ownership} = snapshot();
     assert.equal(rootInfo.visits, 128);
+    const stats = prefetchStats();
+    assert.ok(stats.singles > 0 && !stats.enabled);
+    assert.equal(stats.pairs + stats.hits + stats.pending, 0);
     assert.equal(ownership.length, 81);
     assert.ok(moveInfos.every((m,i) => m.order === i && m.pv[0] === m.move && m.visits > 0));
     const modelHash = createHash('sha256').update(model).digest('hex');

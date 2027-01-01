@@ -1,0 +1,44 @@
+diff --git a/cpp/core/rand.h b/cpp/core/rand.h
+index 078dd80..46bbca3 100644
+--- a/cpp/core/rand.h
++++ b/cpp/core/rand.h
+@@ -62,4 +62,15 @@ class Rand
+   Rand(const Rand&) = delete;
+   Rand& operator=(const Rand&) = delete;
++#ifdef NIGHTYGO_SINGLE_WORKER
++  // Snapshot the full state, including Box-Muller carry, without consuming RNG.
++  void copyForPrediction(const Rand& other) {
++    xorm = other.xorm;
++    pcg32 = other.pcg32;
++    hasGaussian = other.hasGaussian;
++    storedGaussian = other.storedGaussian;
++    initSeed = other.initSeed;
++    numCalls = other.numCalls;
++  }
++#endif
+
+   public:
+diff --git a/cpp/neuralnet/nneval.h b/cpp/neuralnet/nneval.h
+index 0bbf167..ca5848d 100644
+--- a/cpp/neuralnet/nneval.h
++++ b/cpp/neuralnet/nneval.h
+@@ -78,4 +78,7 @@ struct NNServerBuf {
+
+ class NNEvaluator {
++#ifdef NIGHTYGO_SINGLE_WORKER
++  friend struct NightyGoPrefetch;
++#endif
+  public:
+   NNEvaluator(
+diff --git a/cpp/search/search.h b/cpp/search/search.h
+index 30b3c7a..6d7913f 100644
+--- a/cpp/search/search.h
++++ b/cpp/search/search.h
+@@ -79,4 +79,7 @@ struct SearchThread {
+
+ struct Search {
++#ifdef NIGHTYGO_SINGLE_WORKER
++  friend struct NightyGoPrefetch;
++#endif
+   //================================================================================================================
+   // Constant/immutable during search

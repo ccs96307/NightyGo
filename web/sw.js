@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'nightygo-web-v';
 const version = new URL(self.location.href).searchParams.get('version');
-const CACHE = CACHE_PREFIX + '39-' + (version || 'unversioned');
+const CACHE = CACHE_PREFIX + '40-' + (version || 'unversioned');
 const ROOT = new URL('./', self.location.href);
 const FILES = ['./', './index.html', './styles.css', './theme.css?v=30', './candidates.css', './candidate-marks.js', './app.js', './version.js', './gpu-probe.js', './ai-config.js', './model-storage.js', './placement-input.js', './pv-preview.js', './sgf-core.js', './recovery.js', './sgf-position.js', './move-legality.js', './go-rules.js', './engine-worker.js', './assets/engine/kataeval.js', './assets/engine/kataeval.wasm', './manifest.webmanifest', './icon.svg',
   './review-cache.js',

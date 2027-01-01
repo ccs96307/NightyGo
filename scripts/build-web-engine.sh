@@ -57,10 +57,13 @@ if ! same_gpu_source; then
   fi
   for file in "${gpu_files[@]}"; do cp "$patch_dir/$file" "$SOURCE_DIR/$file"; done
 fi
-engine_patch="$ROOT/scripts/katago-browser-single-worker.patch"
-if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
-  git -C "$SOURCE_DIR" apply "$engine_patch"
-fi
+for step in single-worker prefetch; do
+  engine_patch="$ROOT/scripts/katago-browser-$step.patch"
+  if ! git -C "$SOURCE_DIR" apply --reverse --check "$engine_patch" 2>/dev/null; then
+    git -C "$SOURCE_DIR" apply "$engine_patch"
+  fi
+done
+cp "$ROOT/scripts/katago-browser-prefetch.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-prefetch.inc"
 cp "$ROOT/scripts/katago-browser-position.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-position.inc"
 cp "$ROOT/scripts/katago-browser-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-search.inc"
 cp "$ROOT/scripts/katago-browser-kata-search.inc" "$SOURCE_DIR/cpp/kataeval/nightygo-kata-search.inc"

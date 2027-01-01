@@ -52,6 +52,44 @@ async function prepareModule() {
     moduleInstance = await createKata({locateFile: name => new URL(`assets/engine/${name}`, self.location.href).href});
   }
 }
+// Prefer the browser's native inflater on large binary networks. The
+// trailing ISIZE is untrusted: cap the allocation, require the exact
+// length, and let gzip validate the checksum before handing off to WASM.
+// Keep the original zlib path for small/unsupported/legacy files.
+async function networkFile(buffer) {
+  const compressed = new Uint8Array(buffer);
+  const original = () => ({bytes:compressed, path:'/nightygo-model.bin.gz'});
+  if (compressed.length < 8 * 1024 * 1024 || compressed[0] !== 31 || compressed[1] !== 139 ||
+      typeof DecompressionStream !== 'function' || typeof ReadableStream !== 'function') return original();
+  const size = new DataView(buffer).getUint32(buffer.byteLength - 4, true);
+  if (!size || size > 384 * 1024 * 1024 || size > compressed.length * 2) return original();
+  let reader;
+  try {
+    // Do not copy the input into a Blob or concatenate chunks a second time.
+    const output = new Uint8Array(size);
+    let input = 0, offset = 0;
+    reader = new ReadableStream({
+      pull(controller) {
+        if (input >= compressed.length) return controller.close();
+        controller.enqueue(compressed.subarray(input, input + 262144));
+        input += 262144;
+      }
+    }).pipeThrough(new DecompressionStream('gzip')).getReader();
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      if (offset + value.length > size) {
+        await reader.cancel();
+        return original();
+      }
+      output.set(value,offset);
+      offset += value.length;
+    }
+    if (offset === size) return {bytes:output,path:'/nightygo-model.bin'};
+  } catch { /* A missing codec or rejected stream uses the original loader. */ }
+  finally { reader?.releaseLock(); }
+  return original();
+}
 async function load(data, onProgress = () => {}) {
   boardSize = data.size;
   warmedPosition = null;
@@ -62,11 +100,11 @@ async function load(data, onProgress = () => {}) {
   networkStarted = true;
   const adapterRows = await configureInference(moduleInstance);
   onProgress('loadingNetwork');
-  const path = '/nightygo-model.bin.gz';
+  const {bytes,path} = await networkFile(data.bytes);
   // The page transfers this ArrayBuffer. MEMFS may take ownership rather than
   // duplicating it. The single-worker evaluator borrows the parsed model, not
   // the file, so release compressed bytes on both success and failure.
-  moduleInstance.FS.writeFile(path, new Uint8Array(data.bytes), {canOwn:true});
+  moduleInstance.FS.writeFile(path, bytes, {canOwn:true});
   data.bytes = null;
   try {
     const ok = await moduleInstance.ccall('kgeLoad','number',['string','number'],[path,boardSize],{async:true});

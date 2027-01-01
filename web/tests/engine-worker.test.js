@@ -139,3 +139,23 @@ test('paired tree inference requires both the device hint and the loaded FP32 en
   assert.deepEqual(await load(null,16), ['hint:1']);
   assert.deepEqual(await load({...adapter,isFallbackAdapter:true},4), ['hint:1']);
 });
+
+test('large binary network inflates to exact bytes and rejects a corrupt gzip trailer', async () => {
+  const {gzipSync} = await import('node:zlib');
+  const context = vm.createContext({self:{}, importScripts() {}, DecompressionStream, ReadableStream});
+  vm.runInContext(source, context);
+  const unpack = vm.runInContext('networkFile', context);
+  const raw = Buffer.alloc(8*1024*1024, 19);
+  // Stored gzip blocks also exercise the chunk boundary without random data.
+  const file = Uint8Array.from(gzipSync(raw,{level:0}));
+  const binary = await unpack(file.buffer);
+  assert.equal(binary.path, '/nightygo-model.bin');
+  assert.equal(Buffer.compare(raw,binary.bytes),0);
+  file[file.length-8] ^= 1;
+  const original = await unpack(file.buffer);
+  assert.equal(original.path, '/nightygo-model.bin.gz');
+  assert.equal(original.bytes.buffer,file.buffer);
+  file.fill(255,-4);
+  assert.equal((await unpack(file.buffer)).path,original.path);
+  assert.equal((await unpack(new ArrayBuffer(0))).path,original.path);
+});

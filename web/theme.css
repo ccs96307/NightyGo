@@ -119,46 +119,29 @@ body::before {
 .icon-button { border-color: var(--line); background: linear-gradient(145deg, #192338, #101724); transition: .2s ease; }
 .icon-button:hover { color: var(--accent); border-color: rgba(138, 240, 211, .55); transform: rotate(-8deg); }
 
-.app-shell { max-width: 1600px; padding-top: 30px; }
-.hero-row {
-  position: relative;
-  min-height: 148px;
-  padding: 20px 25px 22px;
-  margin: 0 0 22px;
-  overflow: hidden;
-  border: 1px solid rgba(177, 198, 233, .1);
-  border-radius: 22px;
-  background:
-    radial-gradient(ellipse at 78% 0%, rgba(116, 132, 220, .18), transparent 45%),
-    linear-gradient(105deg, rgba(19, 27, 44, .84), rgba(12, 19, 31, .57));
-  box-shadow: 0 22px 60px rgba(0, 0, 0, .18);
+.app-shell { max-width: 1600px; padding-top: 16px; }
+.record-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 16px;
 }
-.hero-row::after {
-  content: "";
-  position: absolute;
-  right: 13%; top: -90px;
-  width: 300px; height: 300px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle, transparent 0 35%, rgba(170, 146, 255, .06) 35.3% 35.7%, transparent 36% 53%, rgba(138, 240, 211, .07) 53.3% 53.7%, transparent 54% 68%, rgba(255, 255, 255, .035) 68.3% 68.7%, transparent 69%),
-    conic-gradient(from 12deg, transparent 0 18%, rgba(138, 240, 211, .12) 19%, transparent 20% 48%, rgba(170, 146, 255, .12) 49%, transparent 50% 78%, rgba(255, 145, 123, .1) 79%, transparent 80%);
-  filter: drop-shadow(0 0 36px rgba(138, 240, 211, .08));
-  pointer-events: none;
+.record-tools .button {
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 10px 16px;
+  font-size: .95rem;
+  line-height: 1.25;
 }
-.hero-row > div, .hero-actions { position: relative; z-index: 1; }
+.record-tools .button:focus-visible { outline: 3px solid var(--action-text); outline-offset: 2px; }
+@media (max-width: 790px) {
+  .record-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin-bottom: 12px; }
+  .record-tools .button { font-size: min(.93rem,4.2vw); padding: 7px 5px; gap: 5px; }
+}
 .eyebrow { color: #94b5c3; font-size: .68rem; letter-spacing: .19em; }
 .eyebrow::before { content: "✳"; color: var(--accent); margin-right: 8px; font-size: .82rem; }
-.hero-row h1 {
-  margin-top: 9px;
-  font-size: clamp(2rem, 3.5vw, 3.1rem);
-  letter-spacing: -.055em;
-  line-height: 1.2;
-  background: linear-gradient(105deg, #f6f8ff 18%, #bceee1 70%, #c8bcff);
-  color: transparent;
-  background-clip: text;
-}
-.hero-row p { color: #aab7cc; }
-.hero-actions { gap: 10px; }
 .button { border-radius: 12px; transition: transform .2s ease, box-shadow .2s ease, filter .2s ease; }
 .button-primary {
   color: #09201e;
@@ -286,10 +269,6 @@ body.light {
   --coral: #bd574a;
 }
 body.light::before { opacity: .12; }
-body.light .hero-row { background: linear-gradient(110deg, rgba(255,255,255,.9), rgba(240,244,248,.92)); }
-body.light .hero-row h1 { background-image: linear-gradient(105deg, #203241, #087e76 70%, #6653b9); }
-body.light .hero-row p { color: #5e6a7a; }
-  body.light .hero-row::after { opacity: .55; }
 body.light .board-card { background: linear-gradient(145deg, #fff, #f7f6f1); }
 body.light .board-wrap { background: linear-gradient(145deg, #eee2cc, #d8d2c8); border-color: #d7bd91; box-shadow: 0 16px 32px rgba(71, 59, 39, .16), inset 0 1px 0 #fff; }
 body.light .surface { box-shadow: 0 18px 48px rgba(47, 55, 69, .1); }
@@ -301,8 +280,6 @@ body.light .candidate-row { background: #f5f6f8; color: #303a48; }
 body.light .candidate-rank { background: #dce5f3; color: #30415e; }
 
 @media (max-width: 790px) {
-  .hero-row { padding: 19px 18px; border-radius: 18px; }
-  .hero-row::after { right: -145px; opacity: .7; }
   .app-shell { padding-top: 18px; }
   .board-card { padding: 16px 13px 13px; }
   .board-wrap { flex: none; height: auto; aspect-ratio: 1; max-width: min(100%, 78vw); padding: 8px; border-radius: 17px; }
@@ -310,8 +287,6 @@ body.light .candidate-rank { background: #dce5f3; color: #30415e; }
 }
 @media (max-width: 460px) {
   .topbar { height: 62px; }
-  .hero-row h1 { font-size: 1.8rem; }
-  .hero-row::after { display: none; }
   .board-wrap { max-width: 86vw; padding: 6px; }
   .turn-pill { padding: 7px 9px; }
 }
@@ -347,8 +322,6 @@ body.light .candidate-rank { background: #dce5f3; color: #30415e; }
   button, .small-button, .tool-button, select, input[type="button"], input[type="submit"] { min-height: 44px; }
   .icon-button { width: 44px; min-width: 44px; height: 44px; }
   .round-button { min-width: 44px; min-height: 44px; }
-  .hero-actions { flex-wrap: wrap; gap: 9px; }
-  .hero-actions > * { flex: 1 1 135px; }
   .ai-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .ai-actions #model-center { grid-column: 1 / -1; }
   .ai-actions button { width: 100%; }
@@ -361,9 +334,6 @@ body.light .candidate-rank { background: #dce5f3; color: #30415e; }
   .topbar .brand { font-size: .9rem; }
   .nav-center { gap: 5px; }
   .nav-center button { min-width: 44px; padding-inline: 8px; }
-  .hero-row { gap: 12px; padding: 17px 14px; }
-  .hero-actions { width: 100%; }
-  .hero-actions > * { flex: 1 1 calc(50% - 8px); }
   .board-card { padding: 12px 9px 10px; }
   .board-wrap { width: min(100%, 92vw); max-width: min(100%, 92vw); height: auto; aspect-ratio: 1; }
   .panel-heading { gap: 10px; }
@@ -660,10 +630,6 @@ body.mimi .topbar { background: rgba(255, 251, 247, .94); border-color: #efdfd4;
 body.mimi .brand, body.mimi .top-actions select, body.mimi .icon-button { color: #49342c; }
 body.mimi .brand-mark { border-color: #f0b28d; color: #49270f; background: linear-gradient(145deg,#f7a16c,#e47c49 72%); box-shadow: 0 5px 20px rgba(227,124,73,.2), inset 0 1px 0 #fff9; }
 body.mimi .brand small, body.mimi .connection, body.mimi .game-meta, body.mimi .board-footer { color: #79675e; }
-body.mimi .hero-row { border: 1px solid #f1ddd0; background: linear-gradient(110deg, rgba(255,255,255,.97), rgba(255,238,224,.97)); box-shadow: 0 16px 40px rgba(126,76,51,.08); }
-body.mimi .hero-row h1 { background-image: linear-gradient(100deg, #49342c, #b65727 72%, #a15e75); }
-body.mimi .hero-row p { color: #79675e; }
-body.mimi .hero-row::after { opacity: .3; filter: sepia(.4) saturate(.8); }
 body.mimi .surface, body.mimi .panel, body.mimi .board-card {
   color: var(--text);
   border-color: #efdfd4;

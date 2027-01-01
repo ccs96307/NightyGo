@@ -24,10 +24,13 @@
     </header>
 
     <main class="app-shell">
-      <section class="hero-row">
-        <div><div class="eyebrow" data-i18n="workbench">YOUR GO WORKBENCH</div><h1 data-i18n="title">讓每一步，都值得推敲。</h1><p data-i18n="subtitle">對弈、整理棋譜，或從新的變化開始研究。</p></div>
-        <div class="hero-actions"><button class="button button-quiet" id="new-game">＋ <span data-i18n="newGame">新棋局</span></button><button class="button button-primary" id="import-button">↥ <span data-i18n="openSgf">開啟 SGF</span></button><input id="file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden /></div>
-      </section>
+      <div class="record-tools" role="group" aria-label="SGF">
+        <button class="button button-quiet" id="new-game"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span data-i18n="newGame">新棋局</span></button>
+        <button class="button button-primary" id="import-button"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v1M3 18l3-7h16l-3 8a2 2 0 0 1-2 1H5a2 2 0 0 1-2-2Z"/></svg><span data-i18n="openSgf">開啟 SGF</span></button>
+        <button class="button button-quiet" id="save-sgf"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span data-i18n="saveSgf">匯出 SGF</span></button>
+        <button class="button button-quiet" id="send-mail"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm-2 2 9 6 9-6"/></svg><span data-i18n="sendMail">寄送郵件</span></button>
+        <input id="file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden />
+      </div>
 
       <section class="workspace">
         <div class="board-column">
@@ -70,7 +73,7 @@
         </aside>
       </section>
 
-      <section class="library-panel surface"><div class="panel-heading"><div><div class="eyebrow" data-i18n="libraryLabel">YOUR COLLECTION</div><h2 data-i18n="library">棋譜庫</h2></div><div class="library-actions"><input id="library-search" type="search" placeholder="搜尋棋手、賽事、結果…" /><button id="save-sgf" class="button button-primary">↓ <span data-i18n="saveSgf">匯出 SGF</span></button><button id="send-mail" class="button button-quiet">✉ <span data-i18n="sendMail">寄送郵件</span></button></div></div><div class="library-list" id="library-list"></div></section>
+      <section class="library-panel surface"><div class="panel-heading"><div><div class="eyebrow" data-i18n="libraryLabel">YOUR COLLECTION</div><h2 data-i18n="library">棋譜庫</h2></div><div class="library-actions"><input id="library-search" type="search" placeholder="搜尋棋手、賽事、結果…" /></div></div><div class="library-list" id="library-list"></div></section>
       <footer><span>NightyGo · <span data-i18n="browserEdition">browser edition</span></span><span data-i18n="localData">棋局與偏好只儲存在此瀏覽器</span><button class="text-button" id="install-app" hidden data-i18n="installApp">安裝網頁應用程式</button></footer>
     </main>
 

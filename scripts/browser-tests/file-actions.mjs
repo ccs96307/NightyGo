@@ -33,6 +33,22 @@ try {
       assert.equal(await page.locator('#move-count').textContent(), String(count));
     }
   }
+  assert.equal(await page.locator('.hero-row').count(), 0);
+  const actions = page.locator('.record-tools button');
+  assert.deepEqual(await actions.evaluateAll(buttons => buttons.map(button => button.id)),
+    ['new-game','import-button','save-sgf','send-mail']);
+  for (const language of ['zh-Hant','zh-Hans','ja','ko','en']) {
+    await page.selectOption('#language',language);
+    assert.ok(await actions.evaluateAll(buttons => buttons.every(button =>
+      button.getBoundingClientRect().right <= innerWidth && button.scrollWidth <= button.clientWidth
+      && button.clientHeight >= 44 && !!button.textContent.trim())));
+  }
+  await page.click('#send-mail');
+  assert.ok(await page.locator('#mail-dialog').isVisible());
+  await page.click('#mail-dialog .close-modal');
+  const download = page.waitForEvent('download');
+  await page.click('#save-sgf');
+  assert.match((await download).suggestedFilename(), /\.sgf$/);
   assert.deepEqual(errors, []);
   console.log('PASS: SVG navigation and file actions');
 } finally {

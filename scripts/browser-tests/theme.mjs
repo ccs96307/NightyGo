@@ -46,7 +46,7 @@ try {
     await page.setInputFiles('#file-input',{name:'contrast.sgf',mimeType:'application/x-go-sgf',
       buffer:Buffer.from('(;SZ[9]GN[Contrast];B[bb];W[cc]SQ[bb]TR[cc]LB[dd:A])')});
     await page.waitForFunction(() => document.querySelector('#game-name').textContent === 'Contrast');
-    await page.addStyleTag({content:'[data-contrast-probe],[data-contrast-probe] *{-webkit-text-fill-color:transparent!important;text-shadow:none!important}svg [data-contrast-probe]{fill:transparent!important} html{scroll-behavior:auto!important} *{transition:none!important}'});
+    await page.addStyleTag({content:'[data-contrast-probe],[data-contrast-probe] *{-webkit-text-fill-color:transparent!important;text-shadow:none!important}[data-contrast-probe] .action-icon{visibility:hidden}svg [data-contrast-probe]{fill:transparent!important} html{scroll-behavior:auto!important} *{transition:none!important}'});
     for (const theme of ['dark','light','mimi']) {
       await page.click('#settings-open');
       await page.selectOption('#theme',theme);
@@ -91,7 +91,7 @@ try {
         document.querySelector('#score-game').setAttribute('aria-pressed','true');
       });
       const samples = [];
-      for (const selector of ['.eyebrow','.hero-row .button-primary','#ai-model-status','#ai-progress-message',
+      for (const selector of ['.eyebrow','.record-tools .button-primary','#ai-model-status','#ai-progress-message',
         '#tree-count','.tree-node:not(.current) text','#score-game','#move-position']) {
         samples.push(await checkInk(page,selector));
       }

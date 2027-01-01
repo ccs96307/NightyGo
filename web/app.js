@@ -122,6 +122,13 @@ for (const [locale, values] of Object.entries({
   ja: {ruleMapToggle:'ルール推定', deadStonesToggle:'死に石候補', aiMapToggle:'AI領地', boardOverlayRule:'ルールによる地の推定：黒 {black} · 白 {white}（コミ込み）', approxTerritoryLegend:'薄い破線は勢力の推定、濃い実線は囲まれた地', deadStoneLegend:'赤い×：死に石候補 {count} 群', deadSuggestionSummary:'ルール上の死に石候補は {count} 群です。確認してください。', deadSuggestionsHidden:'死に石候補を非表示にしました', deadSuggestionNone:'死に石候補は見つかりませんでした', scoreEstimate:'ルールによる推定：黒 {black} · 白 {white} · {result}；死に石候補 {dead} 群', boardOverlayAi:'AIの予測地：黒白の四角が大きいほど確信度が高い', overlayHidden:'盤面の判定表示を閉じました'},
   ko: {ruleMapToggle:'규칙 추정', deadStonesToggle:'사석 후보', aiMapToggle:'AI 영역', boardOverlayRule:'규칙 기반 집 추정: 흑 {black} · 백 {white}(덤 포함)', approxTerritoryLegend:'옅은 점선은 추정 세력, 진한 실선은 둘러싼 집입니다', deadStoneLegend:'빨간 X: 사석 후보 {count}그룹', deadSuggestionSummary:'규칙상 사석 후보 {count}그룹입니다. 직접 확인해 주세요.', deadSuggestionsHidden:'사석 후보 표시를 숨겼습니다', deadSuggestionNone:'사석 후보를 찾지 못했습니다', scoreEstimate:'규칙 기반 추정: 흑 {black} · 백 {white} · {result}; 사석 후보 {dead}그룹', boardOverlayAi:'AI 예상 영역 · 흑백 사각형이 클수록 확신이 높음', overlayHidden:'바둑판 판정 레이어를 닫았습니다'}
 })) Object.assign(I18N[locale], values);
+for (const [locale, [estimateTitle, estimatingTerritory]] of Object.entries({
+  'zh-Hant':['形勢判斷', '正在估算 AI 領地…'],
+  'zh-Hans':['形势判断', '正在估算 AI 领地…'],
+  en:['Territory', 'Estimating AI territory…'],
+  ja:['形勢判断', 'AI が地を推定中…'],
+  ko:['형세 판단', 'AI가 집을 계산하는 중…'],
+})) Object.assign(I18N[locale], {estimateTitle, estimatingTerritory});
 let language = initialLanguage();
 const savedPrefs = readStore('ng.preferences', null);
 let prefs = Object.assign({board:savedPrefs?'wood':'night',stones:savedPrefs?'classic':'moon',size:19,font:17,sound:'01',motion:'full',theme:'dark'}, savedPrefs || {});
@@ -132,7 +139,8 @@ let ruleOwnershipMap=null,ruleEstimate=null,ruleEstimateBoard=null,ruleEstimateN
 let animationTimer = 0, gpuState = 'unknown', gpuReason = 'checking', gpuError = '', modelAvailable = false;
 const engineRequestCancels = new Map();
 let exclusiveAiAction = false;
-let ownershipEnabled = true;
+// Ownership display is opt-in. A live search may supply data, never intent.
+let ownershipPosition = null, ownershipJob = null;
 let analyzedKomi = null;
 let modelBackendGpu=false,modelVersion=null,analysisOutputType='position',reviewSession=null,aiProgressState=null,modelLoadingStage='initializingEngine',modelLoadingValues={},modelProgressDetailKey='',modelProgressDetailValues={},candidateAnalysis=[],selectedCandidateLoc=null,analysisActive=false,analysisRunId=0,analysisTask=null,analysisTargetNode=null,analysisTargetBoard=null,analysisTargetKomi=null,analysisRestartPending=false,analysisStopping=false,resumeAnalysisAfterConfig=false;
 const skyStartedAt = performance.now() / 1000;
@@ -175,7 +183,9 @@ function engineFailure(message) {
 function reportAiFailure(error) {
   if (error.feedbackKey) {
     evaluationFailureKey = error.feedbackKey;
+    resetAiTerritory();
     clearPositionAnalysis();
+    drawBoard();
     $('#engine-message').textContent = tr(evaluationFailureKey);
   }
   toast(error.message);
@@ -265,8 +275,6 @@ function clearPositionAnalysis() {
   analyzedNode = null;
   analyzedBoard = null;
   analyzedKomi = null;
-  ownershipMap = null;
-  showAiOwnership = false;
   candidateAnalysis = [];
   rootEvaluation = null;
   selectedCandidateLoc = null;
@@ -283,7 +291,9 @@ function terminateEngineWorker() {
   activeModelId = '';
   engineReady = false;
   engineBoardSize = 0;
+  resetAiTerritory();
   clearPositionAnalysis();
+  if (root) drawBoard();
   refreshAnalysisButton();
 }
 let notifiedRulesRoot = null, notifiedRulesName = '';
@@ -344,8 +354,7 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
 function updateCandidateSearch(data) {
   rootEvaluation = {winrate:data.rootWinrate, scoreLead:data.rootScoreLead, bestLoc:data.rootBestLoc, visits:data.rootVisits};
   candidateAnalysis = data.candidates;
-  ownershipMap = data.ownership;
-  showAiOwnership = ownershipEnabled && Boolean(ownershipMap?.length);
+  if (data.ownership?.length) acceptAiTerritory(data.ownership);
   updateOverlayToggles();
   renderPositionMetrics();
   renderCandidates();
@@ -656,6 +665,7 @@ function renderCandidates() {
 function refreshAnalysisButton(){const button=$('#analyze-position');if(!button)return;button.textContent=tr(analysisActive?'stopAnalysis':'analyzePosition');button.setAttribute('aria-pressed',String(analysisActive));button.classList.toggle('is-running',analysisActive);button.disabled=!engineReady||analysisStopping||exclusiveAiAction;
   $('#review-game').disabled = $('#play-ai').disabled = !engineReady || exclusiveAiAction;
   $('#model-center').disabled = exclusiveAiAction;
+  updateOverlayToggles();
 }
 function requestAnalysisRestart(){if(!analysisActive||analysisRestartPending)return;analysisRestartPending=true;analysisRunId++;setAiProgress('analysisRunning');engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId})}
 function stopAnalysis(){if(!analysisActive)return;analysisActive=false;analysisStopping=true;analysisRunId++;engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId});refreshAnalysisButton();hideAiProgress()}
@@ -696,7 +706,9 @@ async function runAnalysisSession() {
       if (!analysisRestartPending) break;
     }
   } catch (error) {
+    showAiOwnership = false;
     reportAiFailure(error);
+    drawBoard();
   } finally {
     analysisActive = false;
     analysisStopping = false;
@@ -706,7 +718,7 @@ async function runAnalysisSession() {
     hideAiProgress();
   }
 }
-function toggleAnalysis(){if(exclusiveAiAction||!engineReady)return;if(analysisActive){stopAnalysis();return}if(analysisTask)return;analysisActive=true;refreshAnalysisButton();const task=runAnalysisSession();analysisTask=task;task.finally(()=>{if(analysisTask===task)analysisTask=null})}
+function toggleAnalysis(){if(exclusiveAiAction||!engineReady)return;if(analysisActive){stopAnalysis();showAiOwnership=false;updateOverlayToggles();drawBoard();return}if(analysisTask)return;analysisActive=true;refreshAnalysisButton();const task=runAnalysisSession();analysisTask=task;task.finally(()=>{if(analysisTask===task)analysisTask=null})}
 async function withExclusiveAiAction(action) {
   if (exclusiveAiAction || !engineReady) return;
   // Stopping a live search is asynchronous. Bind the user's click now, not
@@ -1135,7 +1147,9 @@ function fightHints(r) {
 }
 function scoreGame() {
   showRuleEstimate = !showRuleEstimate;
+  showDeadSuggestions = false;
   if (showRuleEstimate) {
+    showAiOwnership = false;
     const r = currentRuleEstimate();
     const result = r.winner === '0' ? tr('scoreDraw') : tr(r.winner === 'B' ? 'scoreBlack' : 'scoreWhite')+' '+r.diff.toFixed(1);
     const score = tr('scoreEstimate',{black:r.black.toFixed(1), white:r.white.toFixed(1), result, dead:r.deadGroupCount});
@@ -1153,13 +1167,69 @@ function toggleDeadSuggestions() {
   updateOverlayToggles();
   drawBoard();
 }
-function toggleAiOwnership(){if(!ownershipMap?.length)return;showAiOwnership=!showAiOwnership;ownershipEnabled=showAiOwnership;updateOverlayToggles();drawBoard()}
-function updateOverlayToggles(){
-  const ruleButton=$('#score-game'),deadButton=$('#dead-stones-toggle'),aiButton=$('#ai-territory-toggle'),badge=$('#board-estimate');
-  if(ruleButton){ruleButton.setAttribute('aria-pressed',String(showRuleEstimate));ruleButton.classList.toggle('active',showRuleEstimate)}
-  if(deadButton){deadButton.setAttribute('aria-pressed',String(showDeadSuggestions));deadButton.classList.toggle('active',showDeadSuggestions)}
-  if(aiButton){aiButton.disabled=!ownershipMap?.length;if(aiButton.disabled)showAiOwnership=false;aiButton.setAttribute('aria-pressed',String(showAiOwnership));aiButton.classList.toggle('active',showAiOwnership)}
-  if(badge){const lines=[];if(showRuleEstimate&&ruleEstimate)lines.push(tr('boardOverlayRule',{black:ruleEstimate.black.toFixed(1),white:ruleEstimate.white.toFixed(1)}));if(showRuleEstimate)lines.push(tr('approxTerritoryLegend'));if(showDeadSuggestions&&ruleEstimate?.deadGroupCount)lines.push(tr('deadStoneLegend',{count:ruleEstimate.deadGroupCount}));if((showRuleEstimate||showDeadSuggestions)&&ruleEstimate)lines.push(...fightHints(ruleEstimate));if(showAiOwnership&&ownershipMap?.length)lines.push(tr('boardOverlayAi'));badge.textContent=lines.join('  •  ');badge.hidden=!lines.length}
+function resetAiTerritory() {
+  ownershipPosition = ownershipJob = ownershipMap = null;
+  showAiOwnership = false;
+}
+
+function acceptAiTerritory(map) {
+  ownershipPosition = {board, node:current, komi:gameKomi()};
+  ownershipJob = null;
+  ownershipMap = map;
+}
+
+function invalidateAiTerritory() {
+  const pos = ownershipPosition;
+  if (pos && (pos.board !== board || pos.node !== current || pos.komi !== gameKomi())) {
+    resetAiTerritory();
+  }
+}
+
+async function toggleAiOwnership() {
+  if (!engineReady) return;
+  showAiOwnership = !showAiOwnership;
+  if (showAiOwnership) showRuleEstimate = showDeadSuggestions = false;
+  updateOverlayToggles();
+  drawBoard();
+  // Never enqueue an evaluation behind a continuous search. Its next snapshot
+  // already contains white-positive ownership. An idle click needs just one NN
+  // evaluation, with no tree visits and no changes to recommendations.
+  if (!showAiOwnership || ownershipMap || analysisActive || ownershipJob) return;
+  const job = {board, node:current, komi:gameKomi()};
+  ownershipPosition = ownershipJob = job;
+  try {
+    const result = await engineRequest('analyze', {moves:movesForPath(), toPlay, komi:job.komi});
+    if (ownershipJob !== job) return;
+    acceptAiTerritory(result.ownership);
+  } catch (error) {
+    if (ownershipJob !== job) return;
+    const visible = showAiOwnership;
+    resetAiTerritory();
+    if (visible) reportAiFailure(error);
+  }
+  updateOverlayToggles();
+  drawBoard();
+}
+
+function updateOverlayToggles() {
+  const rule = $('#score-game'), dead = $('#dead-stones-toggle'), ai = $('#ai-territory-toggle');
+  rule.setAttribute('aria-pressed', String(showRuleEstimate));
+  dead.hidden = !showRuleEstimate;
+  dead.setAttribute('aria-pressed', String(showDeadSuggestions));
+  ai.disabled = !engineReady || (exclusiveAiAction && !showAiOwnership);
+  ai.setAttribute('aria-pressed', String(showAiOwnership));
+  ai.setAttribute('aria-busy', String(showAiOwnership && !ownershipMap));
+  const badge = $('#board-estimate'), lines = [];
+  if (showRuleEstimate && ruleEstimate) {
+    lines.push(tr('boardOverlayRule', {black:ruleEstimate.black.toFixed(1), white:ruleEstimate.white.toFixed(1)}));
+    lines.push(tr('approxTerritoryLegend'));
+    if (showDeadSuggestions && ruleEstimate.deadGroupCount) {
+      lines.push(tr('deadStoneLegend', {count:ruleEstimate.deadGroupCount}));
+    }
+    lines.push(...fightHints(ruleEstimate));
+  } else if (showAiOwnership) lines.push(tr(ownershipMap ? 'boardOverlayAi' : 'estimatingTerritory'));
+  badge.textContent = lines.join('  •  ');
+  badge.hidden = !lines.length;
 }
 
 function safeName(s){return s.toLowerCase().replace(/[^a-z0-9-_]+/g,'-').replace(/^-|-$/g)||'game'}
@@ -1215,6 +1285,7 @@ function loadSgfTree(tree, collection = [tree]) {
   if (saveRecovery()) toast(tr('loaded'));
 }
 function refresh(){
+  invalidateAiTerritory();
   if (modelLoad && modelLoad.size !== boardSize()) {
     cancelModelLoad();
     $('#engine-message').textContent = tr('boardSizeChanged');

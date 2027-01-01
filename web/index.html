@@ -61,7 +61,12 @@
               <button class="round-button" id="last" data-i18n-title="lastMove" data-i18n-aria-label="lastMove"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5v14M6 5l7 7-7 7"/></svg></button>
             </div>
             <button class="tool-button pass-button" id="pass">◉ <span data-i18n="pass">虛手</span></button>
-            <button class="tool-button overlay-toggle" id="score-game" type="button" aria-pressed="false" data-i18n="ruleMapToggle">規則估算</button><button class="tool-button overlay-toggle" id="dead-stones-toggle" type="button" aria-pressed="false" data-i18n="deadStonesToggle">疑似死子</button><button class="tool-button overlay-toggle" id="ai-territory-toggle" type="button" aria-pressed="false" disabled data-i18n="aiMapToggle">AI 領地</button>
+          </div>
+          <div class="estimate-bar surface" role="group" aria-labelledby="estimate-title">
+            <span id="estimate-title" data-i18n="estimateTitle">形勢判斷</span>
+            <button id="score-game" type="button" aria-pressed="false" data-i18n="ruleMapToggle">規則估算</button>
+            <button id="ai-territory-toggle" type="button" aria-pressed="false" disabled data-i18n="aiMapToggle">AI 領地</button>
+            <button id="dead-stones-toggle" type="button" aria-pressed="false" hidden data-i18n="deadStonesToggle">疑似死子</button>
           </div>
           <div class="markup-bar surface"><label for="markup-tool" data-i18n="markup">棋盤標記</label><select id="markup-tool"><option value="none" data-i18n="noMarkup">無</option><option value="TR" data-i18n="triangle">三角形</option><option value="SQ" data-i18n="square">方形</option><option value="CR" data-i18n="circle">圓形</option><option value="MA" data-i18n="cross">叉號</option><option value="LB" data-i18n="label">標籤</option><option value="LN" data-i18n="lineTool">線段</option><option value="AR" data-i18n="arrowTool">箭頭</option></select><input id="markup-label" value="A" maxlength="3" data-i18n-aria-label="labelText" aria-label="Label text" /></div>
         </div>

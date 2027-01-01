@@ -16,6 +16,21 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(15_000);
+  // Withhold the obsolete stream's *final* response, not the search data.
+  // A navigation must never depend on that acknowledgement.
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', event => {
+          if (window.blockOldAck && event.data.type === 'analyzeCandidates' && event.data.result?.stopped) {
+            window.droppedAck = true;
+            event.stopImmediatePropagation();
+          }
+        });
+      }
+    };
+  });
   await page.goto(url);
   await page.click('#settings-open');
   await page.selectOption('#board-size', '9');
@@ -62,7 +77,41 @@ try {
   await page.click(stop);
   assert.equal(await pressed(ai), 'false');
   assert.ok(await page.isHidden('#board-estimate'));
+  await page.waitForSelector('#analyze-position:enabled');
+  await page.click(stop);
+  await page.evaluate(() => { window.blockOldAck = true; });
+  const fresh = side => page.waitForFunction(side =>
+    document.querySelector('#winrate-label').textContent.startsWith(side)
+    && document.querySelector('.candidate-row[data-best][data-evaluated]'), side);
+  await fresh('Black');
+  const play = () => page.evaluate(() => {
+    const canvas = document.querySelector('#go-board');
+    const {left, top, width} = canvas.getBoundingClientRect();
+    const location = Array.from({length:81}, (_, i) => i).find(i =>
+      !window.played?.includes(i) && !document.querySelector('[data-candidate-loc="' + i + '"]'));
+    (window.played ??= []).push(location);
+    const point = i => width * (.063 + .874 * i / 8);
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {pointerType:'mouse', isPrimary:true,
+      clientX:left + point(location % 9), clientY:top + point(Math.floor(location / 9))}));
+    return [document.querySelector('#move-count').textContent, document.querySelector('#analysis-results').hidden,
+      document.querySelector('#candidate-list').childElementCount, document.querySelector('#board-estimate').hidden];
+  });
+  assert.deepEqual(await play(), ['1', true, 0, true]);
+  await fresh('White');
+  assert.deepEqual(await play(), ['2', true, 0, true]);
+  await fresh('Black');
+  assert.ok(await page.evaluate(() => window.droppedAck));
+  await page.evaluate(() => {
+    for (const id of ['undo', 'redo', 'undo', 'redo', 'undo']) document.getElementById(id).click();
+    window.blockOldAck = false;
+  });
+  await fresh('White');
+  assert.equal(await page.textContent('#move-count'), '1');
+  assert.equal(await pressed(stop), 'true');
+  await page.click(stop);
+  await page.waitForSelector('#analyze-position:enabled');
   assert.deepEqual(errors, []);
+  console.log('PASS consecutive placements and rapid navigation with missing old stop acknowledgements');
   console.log('PASS independent standalone AI map, mutually exclusive rule and AI displays, analysis stop');
 } finally {
   await browser.close();

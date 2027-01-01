@@ -138,6 +138,7 @@ let collectionTrees=[], root, current, board = [], captures = {[BLACK]:0,[WHITE]
 let ruleOwnershipMap=null,ruleEstimate=null,ruleEstimateBoard=null,ruleEstimateNode=null,ruleEstimateKomi=null,deadStoneMap=null,showRuleEstimate=false,showDeadSuggestions=false,showAiOwnership=false;
 let animationTimer = 0, gpuState = 'unknown', gpuReason = 'checking', gpuError = '', modelAvailable = false;
 const engineRequestCancels = new Map();
+let liveRequestId = null;
 let exclusiveAiAction = false;
 // Ownership display is opt-in. A live search may supply data, never intent.
 let ownershipPosition = null, ownershipJob = null;
@@ -302,7 +303,9 @@ function engineRequest(type, payload = {}, onAnalysisUpdate) {
     if (!engineWorker) engineWorker = new Worker(new URL('./engine-worker.js', import.meta.url));
     const worker = engineWorker, requestedRoot = root;
     const requestId = ++engineRequestId;
+    if (type === 'analyzeCandidates') liveRequestId = requestId;
     const cleanup = () => {
+      if (liveRequestId === requestId) liveRequestId = null;
       worker.removeEventListener('message', onMessage);
       worker.removeEventListener('error', onError);
       worker.removeEventListener('messageerror', onMessageError);
@@ -667,8 +670,29 @@ function refreshAnalysisButton(){const button=$('#analyze-position');if(!button)
   $('#model-center').disabled = exclusiveAiAction;
   updateOverlayToggles();
 }
-function requestAnalysisRestart(){if(!analysisActive||analysisRestartPending)return;analysisRestartPending=true;analysisRunId++;setAiProgress('analysisRunning');engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId})}
-function stopAnalysis(){if(!analysisActive)return;analysisActive=false;analysisStopping=true;analysisRunId++;engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId});refreshAnalysisButton();hideAiProgress()}
+function requestAnalysisRestart() {
+  if (!analysisActive || analysisRestartPending) return;
+  analysisRestartPending = true;
+  analysisRunId++;
+  setAiProgress('analysisRunning');
+  if (liveRequestId === null) return;
+  // The worker serializes access to KataGo. Retire the UI listener now and
+  // enqueue the latest position without waiting for a final round trip from
+  // the old GPU job. The cutoff never cancels the next position's search.
+  engineWorker.postMessage({type:'stopAnalysis', throughRequestId:liveRequestId});
+  engineRequestCancels.get(liveRequestId)?.();
+}
+
+function stopAnalysis() {
+  if (!analysisActive) return;
+  analysisActive = false;
+  analysisStopping = true;
+  analysisRunId++;
+  engineWorker?.postMessage({type:'stopAnalysis', throughRequestId:engineRequestId});
+  refreshAnalysisButton();
+  hideAiProgress();
+}
+
 async function analyzePositionPass(runId) {
   analysisTargetNode = current;
   analysisTargetBoard = board;
@@ -688,6 +712,9 @@ async function analyzePositionPass(runId) {
     maxSearchTimeMs:config.maxSearchTimeMs, continuous:true,
   }, data => {
     if (!analysisActive || runId !== analysisRunId) return;
+    if ($('#analysis-results').hidden) {
+      $('#engine-message').textContent = tr(modelBackendGpu ? 'modelLoadedGpu' : 'modelLoadedCpu', {version:modelVersion});
+    }
     $('#ai-empty').hidden = true;
     $('#analysis-results').hidden = false;
     updateCandidateSearch(data);
@@ -718,7 +745,23 @@ async function runAnalysisSession() {
     hideAiProgress();
   }
 }
-function toggleAnalysis(){if(exclusiveAiAction||!engineReady)return;if(analysisActive){stopAnalysis();showAiOwnership=false;updateOverlayToggles();drawBoard();return}if(analysisTask)return;analysisActive=true;refreshAnalysisButton();const task=runAnalysisSession();analysisTask=task;task.finally(()=>{if(analysisTask===task)analysisTask=null})}
+function toggleAnalysis() {
+  if (exclusiveAiAction || !engineReady) return;
+  if (analysisActive) {
+    stopAnalysis();
+    showAiOwnership = false;
+    updateOverlayToggles();
+    drawBoard();
+    return;
+  }
+  if (analysisTask) return;
+  analysisActive = true;
+  refreshAnalysisButton();
+  const task = runAnalysisSession();
+  analysisTask = task;
+  task.finally(() => { if (analysisTask === task) analysisTask = null; });
+}
+
 async function withExclusiveAiAction(action) {
   if (exclusiveAiAction || !engineReady) return;
   // Stopping a live search is asynchronous. Bind the user's click now, not
@@ -1290,7 +1333,29 @@ function refresh(){
     cancelModelLoad();
     $('#engine-message').textContent = tr('boardSizeChanged');
   }
-  if (reviewSession && (reviewSession.line[0] !== root || reviewSession.komi !== gameKomi())) {reviewSession=null;renderReviewResults()}if(analysisActive&&engineBoardSize&&engineBoardSize!==boardSize())stopAnalysis();else if(analysisActive&&analysisTargetNode&&(analysisTargetNode!==current||analysisTargetBoard!==board||analysisTargetKomi!==gameKomi()))requestAnalysisRestart();if(ruleEstimateBoard&&(ruleEstimateBoard!==board||ruleEstimateNode!==current||ruleEstimateKomi!==Number(root.props.KM?.[0]??6.5))){ruleEstimate=null;ruleOwnershipMap=null;deadStoneMap=null;ruleEstimateBoard=null;ruleEstimateNode=null;ruleEstimateKomi=null;showRuleEstimate=false;showDeadSuggestions=false}if(engineBoardSize&&engineBoardSize!==boardSize()){terminateEngineWorker();$('#engine-message').textContent=tr('boardSizeChanged')}if(analyzedNode&&(analyzedNode!==current||analyzedBoard!==board||analyzedKomi!==gameKomi())){clearPositionAnalysis();if(engineReady)$('#engine-message').textContent=tr(analysisActive?'analysisRunning':'positionChanged')}updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
+  const komi = gameKomi();
+  if (reviewSession && (reviewSession.line[0] !== root || reviewSession.komi !== komi)) {
+    reviewSession = null;
+    renderReviewResults();
+  }
+  const changed = (node, grid, points) => node !== current || grid !== board || points !== komi;
+  if (engineBoardSize && engineBoardSize !== boardSize()) {
+    stopAnalysis();
+    terminateEngineWorker();
+    $('#engine-message').textContent = tr('boardSizeChanged');
+  } else if (analysisTargetNode && changed(analysisTargetNode, analysisTargetBoard, analysisTargetKomi)) {
+    requestAnalysisRestart();
+  }
+  if (ruleEstimateBoard && changed(ruleEstimateNode, ruleEstimateBoard, ruleEstimateKomi)) {
+    ruleEstimate = ruleOwnershipMap = deadStoneMap = null;
+    ruleEstimateBoard = ruleEstimateNode = ruleEstimateKomi = null;
+    showRuleEstimate = showDeadSuggestions = false;
+  }
+  if (analyzedNode && changed(analyzedNode, analyzedBoard, analyzedKomi)) {
+    clearPositionAnalysis();
+    if (engineReady) $('#engine-message').textContent = tr(analysisActive ? 'analysisRunning' : 'positionChanged');
+  }
+  updateOverlayToggles();refreshBoard();refreshHeader();refreshControls();refreshTree();refreshInfo();refreshLibrary();$('#comment').value=current.props.C?.join('\n')||'';$('#tree-count').textContent=countNodes(root);$('#undo').disabled=path.length<=1;$('#redo').disabled=!current.children?.length;$('#previous').disabled=path.length<=1;$('#next').disabled=!current.children?.length;return !dirty || saveRecovery()}
 function restorePanelOrder(){const panelBox=$('#side-panels'),fallback=['analysis-panel','tree-panel','info-panel'];let order=readStore('ng.panel-order',fallback);if(!Array.isArray(order)||new Set(order).size!==fallback.length||fallback.some(id=>!order.includes(id)))order=fallback;for(const id of order){const panel=document.getElementById(id);if(panel)panelBox.append(panel)}}
 function savePanelOrder(){writeStore('ng.panel-order',[...$('#side-panels').children].map(panel=>panel.id))}
 function bindPanelReordering(){
@@ -2190,7 +2255,9 @@ function bind(){
    getPreview: () => touchPreviewAnchor,
    position: () => board,
    inspect(point) {
-     if (variationPreview) return true;
+     // A PV is read-only. A board tap dismisses it without playing a move
+     // on the hidden actual position, rather than silently swallowing input.
+     if (variationPreview) { closeVariation(); return true; }
      if ($('#markup-tool').value !== 'none') return false;
      const loc = point.y * boardSize() + point.x;
      const candidate = candidateAnalysis.find(item => item.loc === loc && item.winrate != null);

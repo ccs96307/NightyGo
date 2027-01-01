@@ -1,0 +1,71 @@
+--- a/cpp/neuralnet/webgpubackend.cpp
++++ b/cpp/neuralnet/webgpubackend.cpp
+@@ -1373,8 +1373,16 @@
+     TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw,1u,0u,0u,0u};
+     rec.dispatch("projectGroup",{wgMakeUniform(ctx,p),in,it->second,x,y,z},
+                  outC/32,(hw+31)/32,batchSize*planes);
+     return true;
++  };
++  auto residual = [&](wgpu::Buffer dst, wgpu::Buffer in, int inC, int outC, const std::vector<float>& W) {
++    if(useTiledGemm && !ctx->useFP16 && inC%32 == 0 && outC%32 == 0 && outC>=128 && hw>=128 &&
++       strcmp(gemmKernel,"tiledGemmRT") == 0) {
++      TGParamsHost p{(uint32_t)batchSize,(uint32_t)inC,(uint32_t)outC,(uint32_t)hw,1u,0u,0u,0u};
++      rec.dispatch("projectAdd",{wgMakeUniform(ctx,p),in,wbuf(W),dst},outC/32,(hw+31)/32,batchSize);
++    }
++    else addInPlace(dst,proj(in,inC,outC,W),(size_t)batchSize*outC*hw);
+   };
+   auto rope = [&](wgpu::Buffer data, int numHeads, int headDim, int numPairs, int numKVHeads, bool learnable, wgpu::Buffer cosB, wgpu::Buffer sinB) {
+     RopeParamsHost p{(uint32_t)batchSize,(uint32_t)numHeads,(uint32_t)headDim,(uint32_t)numPairs,(uint32_t)hw,(uint32_t)numKVHeads,learnable?1u:0u,0u};
+     size_t total = (size_t)batchSize*numHeads*numPairs*hw;
+@@ -1527,10 +1535,9 @@
+           attnOut = attnOutput(scores, v, nH, nKV, vHD, kvGroup);
+         }  // [n, nH*vHD, hw]
+         // outProj input is numHeads*vHeadDim (concatenated heads) — NOT vTot
+         // (numKVHeads*vHeadDim); they differ under grouped-query attention.
+-        wgpu::Buffer projOut = proj(attnOut, nH*vHD, C, a->outProj.weights);  // -> trunk width
+-        addInPlace(bx, projOut, (size_t)batchSize*C*hw);
++        residual(bx,attnOut,nH*vHD,C,a->outProj.weights);
+       }
+       else {  // TRANSFORMER_FFN_BLOCK_KIND (SwiGLU)
+         const TransformerFFNDesc* f = (const TransformerFFNDesc*)kindAndBlock.second.get();
+         int ffnC = f->ffnChannels;
+@@ -1540,10 +1547,9 @@
+           a1 = proj(normed,C,ffnC,f->linear1.weights);
+           gate = proj(normed,C,ffnC,f->linearGate.weights);
+         }
+         wgpu::Buffer hidden = swiglu(a1, gate, (size_t)batchSize*ffnC*hw);  // silu(a1)*gate
+-        wgpu::Buffer out = proj(hidden, ffnC, C, f->linear2.weights);
+-        addInPlace(bx, out, (size_t)batchSize*C*hw);
++        residual(bx,hidden,ffnC,C,f->linear2.weights);
+       }
+       tlPool->rewind(mark);
+     }
+   };
+--- a/cpp/neuralnet/webgpukernels.cpp
++++ b/cpp/neuralnet/webgpukernels.cpp
+@@ -578,8 +578,25 @@
+     rtOut[idx + 0u*rt.hw] = STO(c[3].x);
+     rtOut[idx + 1u*rt.hw] = STO(c[3].y);
+     rtOut[idx + 2u*rt.hw] = STO(c[3].z);
+     rtOut[idx + 3u*rt.hw] = STO(c[3].w);
++  }
++}
++
++// Finish the full ordered sum before adding the residual once.
++@compute @workgroup_size(8,8)
++fn projectAdd(@builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_id) lid : vec3u,
++              @builtin(local_invocation_index) tid : u32) {
++  let c = projectTile(wid,lid,tid,0u);
++  let outC = (wid.x*8u + lid.y)*4u;
++  for (var i=0u; i<4u; i++) {
++    let xy = wid.y*32u + lid.x + i*8u;
++    if (xy < rt.hw) {
++      for (var ch=0u; ch<4u; ch++) {
++        let dst = (wid.z*rt.outC + outC + ch)*rt.hw + xy;
++        rtOut[dst] = STO(f32(rtOut[dst]) + c[i][ch]);
++      }
++    }
+   }
+ }
+
+ @compute @workgroup_size(8, 8)

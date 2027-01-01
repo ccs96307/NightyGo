@@ -72,6 +72,15 @@ try {
   await page.waitForSelector('.candidate-row[data-best][data-evaluated]');
   assert.equal(await pressed(ai), 'false');
   assert.ok(await page.isHidden('#board-estimate'));
+  await page.evaluate(() => {
+    const launch = document.querySelector('#model-center');
+    launch.click();
+    launch.click();
+  });
+  await page.waitForSelector('#model-dialog[open]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#analyze-position[aria-pressed=true]');
+  await page.waitForSelector('#analysis-results:not([data-preview]) .candidate-row[data-best]');
   for (const source of [rule, ai]) {
     await page.locator('.candidate-row[data-best]').click();
     assert.ok(await page.isVisible('#variation-controls'));

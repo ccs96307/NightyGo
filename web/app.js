@@ -478,9 +478,34 @@ function fillAiProfileFields(config) {
 function saveAiConfig(config){const valid=validateAiConfig(config);localStorage.setItem('ng.ai-profile',JSON.stringify(valid));refreshAiSetup();return valid}
 function downloadAiConfig(){const config=saveAiConfig({format:DEFAULT_AI_CONFIG.format,version:DEFAULT_AI_CONFIG.version,searchVisits:Number($('#search-visits').value),maxSearchTimeMs:Number($('#search-time').value)});const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function importAiConfig(file){if(!file)return;let config;try{config=parseAiConfig(await file.text())}catch(error){const key=({'AI profile is not valid JSON.':'profileJsonInvalid','AI profile must be a JSON object.':'profileObjectInvalid','Unsupported AI profile format or version.':'profileVersionInvalid','searchVisits must be 32, 128, or 512.':'profileVisitsInvalid','maxSearchTimeMs must be 5000, 15000, or 30000.':'profileTimeInvalid'})[error.message]||'profileImportFailed';throw Error(tr(key))}saveAiConfig(config);fillAiProfileFields(config);toast(tr('profileImported'))}
-async function openModelCenter(){
-  if (modelLoad?.recovery) cancelModelLoad();
-  resumeAnalysisAfterConfig=analysisActive;if(analysisTask){if(analysisActive)stopAnalysis();await analysisTask}try{await refreshModels()}catch(error){$('#model-advice').textContent=error.message}fillAiProfileFields(storedAiConfig() || DEFAULT_AI_CONFIG);$('#model-dialog').showModal()}
+let openingModelCenter = false;
+async function openModelCenter() {
+  if (openingModelCenter || exclusiveAiAction || $('#model-dialog').open) return;
+  openingModelCenter = true;
+  try {
+    if (modelLoad?.recovery) cancelModelLoad();
+    // Capture resume intent once. A fast second click while the worker stops
+    // or IndexedDB opens must not replace it after analysisActive went false.
+    resumeAnalysisAfterConfig = analysisActive;
+    if (analysisActive) stopAnalysis();
+    refreshAnalysisButton();
+    await analysisTask;
+    try { await refreshModels(); }
+    catch (error) { $('#model-advice').textContent = error.message; }
+    fillAiProfileFields(storedAiConfig() || DEFAULT_AI_CONFIG);
+    $('#model-dialog').showModal();
+  } finally {
+    openingModelCenter = false;
+    refreshAnalysisButton();
+  }
+}
+
+function onModelCenterClosed() {
+  const resume = resumeAnalysisAfterConfig;
+  resumeAnalysisAfterConfig = false;
+  if (resume && engineReady && !analysisActive && !$('#model-dialog').open) toggleAnalysis();
+}
+
 async function importModel(file) {
   if (!file) return;
   const input = $('#model-file');
@@ -756,9 +781,9 @@ function refreshAnalysisButton() {
   button.textContent = tr(recovering ? 'cancelGpuRecovery' : analysisActive ? 'stopAnalysis' : 'analyzePosition');
   button.setAttribute('aria-pressed', String(analysisActive));
   button.classList.toggle('is-running', analysisActive || recovering);
-  button.disabled = !recovering && (!engineReady || analysisStopping || exclusiveAiAction);
-  $('#review-game').disabled = $('#play-ai').disabled = !engineReady || exclusiveAiAction;
-  $('#model-center').disabled = exclusiveAiAction;
+  button.disabled = !recovering && (!engineReady || analysisStopping || exclusiveAiAction || openingModelCenter);
+  $('#review-game').disabled = $('#play-ai').disabled = !engineReady || exclusiveAiAction || openingModelCenter;
+  $('#model-center').disabled = exclusiveAiAction || openingModelCenter;
   updateOverlayToggles();
 }
 function requestAnalysisRestart() {
@@ -2371,7 +2396,7 @@ function bind(){
    else closeModelProgress();
  });
  $('#model-dialog').addEventListener('close', importedModel.clear);
- $('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',()=>{if(resumeAnalysisAfterConfig&&engineReady){resumeAnalysisAfterConfig=false;toggleAnalysis()}});document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
+ $('#check-gpu').onclick=checkGpu;$('#model-center').onclick=openModelCenter;$('#model-dialog').addEventListener('close',onModelCenterClosed);document.querySelectorAll('[data-model-url]').forEach(button=>button.onclick=()=>downloadOfficialModel(button.dataset.modelUrl,button.dataset.modelName).catch(()=>{}));$('#model-file').onchange=e=>importModel(e.target.files[0]);$('#save-ai-config').onclick=downloadAiConfig;$('#export-ai-config').onclick=()=>{const config=storedAiConfig();if(!config)return;const blob=new Blob([JSON.stringify(config,null,2)+'\n'],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nightygo-ai-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};$('#ai-config-file').onchange=e=>importAiConfig(e.target.files[0]).catch(err=>toast(err.message));$('#load-model').onclick=()=>loadSelectedModel().catch(err=>toast(err.message));$('#analyze-position').onclick=toggleAnalysis;$('#play-ai').onclick=playAiMove;
  $('#markup-tool').onchange=e=>{pendingLinePoint=null;$('#markup-label').disabled=e.target.value!=='LB';drawBoard()};$('#markup-label').disabled=true;const canvas=$('#go-board');bindBoardPointers(canvas, {
    pointAt(event) {
      const point = boardPoint(event.clientX, event.clientY);
